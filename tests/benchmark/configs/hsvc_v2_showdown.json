@@ -1,0 +1,38 @@
+{
+  "manifest": "logs/pretrain_v2/manifest.json",
+  "clips_per_corpus": 6,
+  "conditions": [
+    "clean",
+    "noisy_snr15",
+    "reverb_room",
+    "mic_bandlimit",
+    "quiet_m12db"
+  ],
+  "target_refs": {
+    "exp_ex01": "/home/pascal/Applio/logs/pretrain/wavs/speech_expressive/ex01/exp_ex01_00_0002.flac",
+    "gt_EN-Alto-1": "/home/pascal/Applio/logs/pretrain_v2/audio/gtsinger_v2/gt_EN-Alto-1/gtv2_gt_EN-Alto-1_00000.flac",
+    "gt_ES-Bass-1": "/home/pascal/Applio/logs/pretrain_v2/audio/gtsinger_v2/gt_ES-Bass-1/gtv2_gt_ES-Bass-1_03500.flac"
+  },
+  "models": [
+    {
+      "name": "HSVC-Base-48k v2 (150k)",
+      "kind": "hsvc",
+      "model_path": "logs/pretrain_v2/hsvc_base_48k_v2/hsvc_base_48k_v2.pth",
+      "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
+    },
+    {
+      "name": "HSVC-Base-48k v2 (Stream 80ms)",
+      "kind": "hsvc",
+      "model_path": "logs/pretrain_v2/hsvc_base_48k_v2/hsvc_base_48k_v2.pth",
+      "streaming": true,
+      "chunk_frames": 8,
+      "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
+    },
+    {
+      "name": "HSVC-Base-48k v1 (100k)",
+      "kind": "hsvc",
+      "model_path": "models/pretraineds/hsvc/hsvc_base_48k.pth",
+      "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
+    }
+  ]
+}

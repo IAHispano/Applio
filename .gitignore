@@ -26,4 +26,5 @@ env*/
 venv*/
 .venv*/
 .applio-update/
+tests/benchmark/results/
 
