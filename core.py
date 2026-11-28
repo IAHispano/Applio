@@ -50,7 +50,7 @@ current_script_directory = os.path.dirname(os.path.realpath(__file__))
 if current_script_directory not in sys.path:
     sys.path.append(current_script_directory)
 
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_logs_dir, get_train_dir
 
 logs_path = get_logs_dir()
 python = sys.executable
@@ -399,7 +399,7 @@ def run_preprocess_script(
         *map(
             str,
             [
-                os.path.join(logs_path, model_name),
+                os.path.join(get_train_dir(), model_name),
                 dataset_path,
                 sample_rate,
                 cpu_cores,
@@ -427,7 +427,7 @@ def run_extract_script(
     embedder_model_custom: str = None,
     include_mutes: int = 2,
 ):
-    model_path = os.path.join(logs_path, model_name)
+    model_path = os.path.join(get_train_dir(), model_name)
     extract = os.path.join(
         current_script_directory, "rvc", "train", "extract", "extract.py"
     )
@@ -591,7 +591,7 @@ def run_index_script(model_name: str, index_algorithm: str):
     command = [
         python,
         index_script_path,
-        os.path.join(logs_path, model_name),
+        os.path.join(get_train_dir(), model_name),
         index_algorithm,
     ]
     result = run_quiet(command)
@@ -658,9 +658,7 @@ def run_prerequisites_script(
         )
 
 
-def run_audio_analyzer_script(
-    input_path: str, save_plot_path: str = os.path.join(logs_path, "audio_analysis.png")
-):
+def run_audio_analyzer_script(input_path: str, save_plot_path: str = None):
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Audio file not found: '{input_path}'")
     try:

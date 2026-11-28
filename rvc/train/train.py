@@ -49,7 +49,7 @@ from rvc.train.utils import (
 # Zluda hijack
 import rvc.lib.zluda
 from rvc.lib.algorithm import commons
-from rvc.lib.user_config import load_config, get_logs_dir
+from rvc.lib.user_config import load_config, get_logs_dir, get_train_dir
 from rvc.train.process.extract_model import extract_model
 
 # Parse command line arguments
@@ -102,7 +102,7 @@ try:
 except (FileNotFoundError, json.JSONDecodeError, KeyError):
     train_dtype = torch.float32
 
-experiment_dir = os.path.join(get_logs_dir(), model_name)
+experiment_dir = os.path.join(get_train_dir(), model_name)
 config_save_path = os.path.join(experiment_dir, "config.json")
 dataset_path = os.path.join(experiment_dir, "sliced_audios")
 model_info_path = os.path.join(experiment_dir, "model_info.json")
@@ -280,9 +280,7 @@ def main():
         print("Removing files from the prior training attempt...")
 
         # Clean up unnecessary files
-        for root, dirs, files in os.walk(
-            os.path.join(get_logs_dir(), model_name), topdown=False
-        ):
+        for root, dirs, files in os.walk(experiment_dir, topdown=False):
             for name in files:
                 file_path = os.path.join(root, name)
                 file_name, file_extension = os.path.splitext(name)
@@ -581,21 +579,39 @@ def run(
 
     cache = []
     # collect the reference audio for tensorboard evaluation
-    if os.path.isfile(
-        os.path.join(get_logs_dir(), "reference", embedder_name, "feats.npy")
-    ):
-        print("Using", embedder_name, "reference set for validation")
-        phone = np.load(
-            os.path.join(get_logs_dir(), "reference", embedder_name, "feats.npy")
+    ref_candidates = [os.path.join(get_train_dir(), "reference")]
+    code_root = os.environ.get("APPLIO_CODE_ROOT")
+    if code_root:
+        ref_candidates.append(os.path.join(code_root, "logs", "reference"))
+    ref_candidates.append(os.path.join(get_logs_dir(), "reference"))
+    ref_candidates.append(
+        os.path.join(
+            os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")),
+            "logs",
+            "reference",
         )
+    )
+    reference_dir = next(
+        (
+            cand
+            for cand in ref_candidates
+            if os.path.isfile(os.path.join(cand, embedder_name, "feats.npy"))
+            and os.path.isfile(os.path.join(cand, "pitch_coarse.npy"))
+            and os.path.isfile(os.path.join(cand, "pitch_fine.npy"))
+        ),
+        None,
+    )
+    if reference_dir is not None:
+        print("Using", embedder_name, "reference set for validation")
+        phone = np.load(os.path.join(reference_dir, embedder_name, "feats.npy"))
         # expanding x2 to match pitch size
         phone = np.repeat(phone, 2, axis=0)
         phone_lengths = torch.LongTensor([phone.shape[0]]).to(device)
         phone = torch.FloatTensor(phone).unsqueeze(0).to(device)
-        pitch = np.load(os.path.join(get_logs_dir(), "reference", "pitch_coarse.npy"))
+        pitch = np.load(os.path.join(reference_dir, "pitch_coarse.npy"))
         # removed last frame to match features
         pitch = torch.LongTensor(pitch[:-1]).unsqueeze(0).to(device)
-        pitchf = np.load(os.path.join(get_logs_dir(), "reference", "pitch_fine.npy"))
+        pitchf = np.load(os.path.join(reference_dir, "pitch_fine.npy"))
         # removed last frame to match features
         pitchf = torch.FloatTensor(pitchf[:-1]).unsqueeze(0).to(device)
         sid = torch.LongTensor([0]).to(device)

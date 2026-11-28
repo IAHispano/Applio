@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from tqdm import tqdm
 import requests
 from rvc.lib.tools.http_download import download_http
+from rvc.lib.user_config import get_weights_dir
 
 url_base = "https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
 
@@ -36,13 +37,24 @@ executables_list = [
     ("", ["ffmpeg.exe", "ffprobe.exe"]),
 ]
 
-folder_mapping_list = {
-    "pretrained_v2/": "rvc/models/pretraineds/hifi-gan/",
-    "refinegan/": "rvc/models/pretraineds/refinegan/",
-    "embedders/contentvec/": "rvc/models/embedders/contentvec/",
-    "predictors/": "rvc/models/predictors/",
-    "formant/": "rvc/models/formant/",
+_WEIGHT_SUBFOLDERS = {
+    "pretrained_v2/": ("pretraineds", "hifi-gan"),
+    "refinegan/": ("pretraineds", "refinegan"),
+    "embedders/contentvec/": ("embedders", "contentvec"),
+    "predictors/": ("predictors",),
+    "formant/": ("formant",),
 }
+
+
+def _folder_mapping():
+    weights_dir = get_weights_dir()
+    return {
+        remote: os.path.join(weights_dir, *parts)
+        for remote, parts in _WEIGHT_SUBFOLDERS.items()
+    }
+
+
+folder_mapping_list = _folder_mapping()
 
 
 def is_downloaded(file):
@@ -53,9 +65,10 @@ def get_file_size_if_missing(file_list):
     """
     Calculate the total size of files to be downloaded only if they do not exist locally.
     """
+    mapping = _folder_mapping()
     total_size = 0
     for remote_folder, files in file_list:
-        local_folder = folder_mapping_list.get(remote_folder, "")
+        local_folder = mapping.get(remote_folder, "")
         for file in files:
             destination_path = os.path.join(local_folder, file)
             if not is_downloaded(destination_path):
@@ -94,10 +107,11 @@ def download_mapping_files(file_mapping_list, global_bar):
     Download all files in the provided file mapping list using a thread pool executor,
     and update the global progress bar as downloads progress.
     """
+    mapping = _folder_mapping()
     with ThreadPoolExecutor() as executor:
         futures = []
         for remote_folder, file_list in file_mapping_list:
-            local_folder = folder_mapping_list.get(remote_folder, "")
+            local_folder = mapping.get(remote_folder, "")
             for file in file_list:
                 destination_path = os.path.join(local_folder, file)
                 if not is_downloaded(destination_path):
@@ -188,10 +202,8 @@ def ensure_pretrained(vocoder, sample_rate):
     remote = "pretrained_v2/" if vocoder == "HiFi-GAN" else "refinegan/"
     files = [f"f0{kind}{int(sample_rate) // 1000}k.pth" for kind in ("G", "D")]
     mapping = [(remote, files)]
-    paths = [
-        os.path.abspath(os.path.join(folder_mapping_list[remote], file))
-        for file in files
-    ]
+    local_dir = _folder_mapping()[remote]
+    paths = [os.path.abspath(os.path.join(local_dir, file)) for file in files]
     if not all(is_downloaded(file) for file in paths):
         print(
             f"Downloading default {vocoder} pretrains ({sample_rate} Hz)...", flush=True

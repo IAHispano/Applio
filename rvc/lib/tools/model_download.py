@@ -12,14 +12,16 @@ from tqdm import tqdm
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_models_dir
 from rvc.lib.utils import format_title
 from rvc.lib.tools import gdown
 from rvc.lib.tools.http_download import download_http
 
-file_path = get_logs_dir()
-zips_path = os.path.join(file_path, "zips")
-os.makedirs(zips_path, exist_ok=True)
+
+def _zips_dir():
+    zips = os.path.join(get_models_dir(), "zips")
+    os.makedirs(zips, exist_ok=True)
+    return zips
 
 
 def search_pth_index(folder):
@@ -37,7 +39,8 @@ def search_pth_index(folder):
 
 
 def download_from_url(url):
-    os.chdir(zips_path)
+    prev_dir = os.getcwd()
+    os.chdir(_zips_dir())
 
     try:
         if "drive.google.com" in url:
@@ -62,7 +65,7 @@ def download_from_url(url):
         print(f"An error occurred downloading the file: {error}")
         return None
     finally:
-        os.chdir(now_dir)
+        os.chdir(prev_dir)
 
 
 def extract_google_drive_id(url):
@@ -95,7 +98,7 @@ def save_response_content(response, url=None):
             progress_bar.n = received
             progress_bar.refresh()
 
-        download_http(url, os.path.join(zips_path, file_name), progress=progress)
+        download_http(url, os.path.join(_zips_dir(), file_name), progress=progress)
 
 
 def download_from_huggingface(url):
@@ -132,7 +135,7 @@ def download_file(url):
 
 
 def rename_downloaded_files():
-    for currentPath, _, zipFiles in os.walk(zips_path):
+    for currentPath, _, zipFiles in os.walk(_zips_dir()):
         for file in zipFiles:
             file_name, extension = os.path.splitext(file)
             real_path = os.path.join(currentPath, file)
@@ -160,7 +163,7 @@ def extract(zipfile_path, unzips_path):
 
 def unzip_file(zip_path, zip_file_name):
     zip_file_path = os.path.join(zip_path, zip_file_name + ".zip")
-    extract_path = os.path.join(file_path, zip_file_name)
+    extract_path = os.path.join(get_models_dir(), zip_file_name)
     if not extract(zip_file_path, extract_path):
         raise ValueError("Model archive could not be extracted")
 
@@ -179,13 +182,13 @@ def model_download_pipeline(url: str):
 
 def handle_extraction_process():
     extract_folder_path = ""
-    for filename in os.listdir(zips_path):
+    zips_dir = _zips_dir()
+    models_dir = get_models_dir()
+    for filename in os.listdir(zips_dir):
         if filename.endswith(".zip"):
-            zipfile_path = os.path.join(zips_path, filename)
+            zipfile_path = os.path.join(zips_dir, filename)
             model_name = format_title(os.path.basename(zipfile_path).split(".zip")[0])
-            extract_folder_path = os.path.join(
-                get_logs_dir(), os.path.normpath(model_name)
-            )
+            extract_folder_path = os.path.join(models_dir, os.path.normpath(model_name))
             success = extract(zipfile_path, extract_folder_path)
             clean_extracted_files(extract_folder_path, model_name)
 
