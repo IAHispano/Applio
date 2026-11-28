@@ -16,6 +16,7 @@ import argparse
 import copy
 import datetime
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -26,6 +27,7 @@ import soundfile as sf
 import soxr
 import torch
 import torch.nn.functional as F
+import torchaudio
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
 sys.path.insert(0, os.getcwd())
@@ -118,7 +120,12 @@ def _cleanup_exp_dir(exp_dir: str, model_name: str):
 
 
 class ApplioExpHSVCDataset(Dataset):
-    """Reads directly from an Applio `logs/<model_name>/` experiment directory."""
+    """Reads directly from an Applio `logs/<model_name>/` experiment directory.
+
+    Automatically detects single-speaker or multi-speaker datasets via Applio's
+    `filelist.txt` or `<sid>_<idx>.wav` filename prefixes so leaving Pretrained
+    empty in Gradio trains a full multi-speaker HSVC pretrained model seamlessly.
+    """
 
     def __init__(
         self,
@@ -127,14 +134,17 @@ class ApplioExpHSVCDataset(Dataset):
         hop_in: int = 480,
         crop_frames: int = 80,
         silence_aug_prob: float = 0.18,
+        gain_aug_db: float = 0.0,
         sid: int = 0,
         cache_in_ram: bool = False,
+        multi_speaker: bool = False,
     ):
         self.sr = sr
         self.hop_in = hop_in
         self.crop_frames = crop_frames
         self.silence_aug_prob = silence_aug_prob
-        self.sid = sid
+        self.gain_aug_db = float(gain_aug_db)
+        self.default_sid = sid
         self.cache_in_ram = cache_in_ram
         self._cache = {}
 
@@ -144,16 +154,42 @@ class ApplioExpHSVCDataset(Dataset):
         if not os.path.isdir(f0_dir):
             f0_dir = os.path.join(exp_dir, "f0")
 
+        # Map stem -> sid from filelist.txt if present (Applio multi-speaker convention)
+        filelist_sids = {}
+        fl_path = os.path.join(exp_dir, "filelist.txt")
+        if multi_speaker and os.path.isfile(fl_path):
+            try:
+                with open(fl_path, "r", encoding="utf-8") as fl:
+                    for line in fl:
+                        parts = line.strip().split("|")
+                        if len(parts) >= 5 and parts[4].isdigit():
+                            base = os.path.splitext(os.path.basename(parts[0]))[0]
+                            if not base.startswith("mute"):
+                                filelist_sids[base] = int(parts[4])
+            except Exception:
+                pass
+
         self.items = []
         self.total_duration_s = 0.0
+        sids_seen = set()
         for wp in sorted(glob.glob(os.path.join(wav_dir, "*.wav"))):
             stem = os.path.splitext(os.path.basename(wp))[0]
+            if stem.startswith("mute"):
+                continue
             fp = os.path.join(feat_dir, f"{stem}.npy")
             f0p = os.path.join(f0_dir, f"{stem}.wav.npy")
             if not os.path.exists(f0p):
                 f0p = os.path.join(f0_dir, f"{stem}.npy")
             if os.path.exists(fp) and os.path.exists(f0p):
-                self.items.append((wp, fp, f0p))
+                item_sid = self.default_sid
+                if multi_speaker:
+                    if stem in filelist_sids:
+                        item_sid = filelist_sids[stem]
+                    else:
+                        prefix = stem.split("_")[0]
+                        item_sid = int(prefix) if prefix.isdigit() else self.default_sid
+                self.items.append((wp, fp, f0p, item_sid))
+                sids_seen.add(item_sid)
                 try:
                     self.total_duration_s += sf.info(wp).duration
                 except Exception:
@@ -163,6 +199,8 @@ class ApplioExpHSVCDataset(Dataset):
                 f"No aligned (sliced_audios, extracted, f0_voiced) files found in {exp_dir}. "
                 "Run Preprocess and Extract Features first."
             )
+        self.unique_sids = sorted(sids_seen)
+        self.max_sid = max(self.unique_sids) if self.unique_sids else 0
 
     def __len__(self):
         return len(self.items)
@@ -170,7 +208,7 @@ class ApplioExpHSVCDataset(Dataset):
     def _load_item(self, idx):
         if self.cache_in_ram and idx in self._cache:
             return self._cache[idx]
-        wp, fp, f0p = self.items[idx]
+        wp, fp, f0p, item_sid = self.items[idx]
         wav, file_sr = sf.read(wp, dtype="float32")
         if wav.ndim > 1:
             wav = wav.mean(axis=1)
@@ -192,20 +230,20 @@ class ApplioExpHSVCDataset(Dataset):
         e_t, hf_t = compute_energy_100hz_torch(torch.from_numpy(wav).unsqueeze(0), self.sr, n_frames)
         energy_db = e_t[0].numpy()
         hf_energy_db = hf_t[0].numpy()
-        loaded = (content, f0, vuv_conf, energy_db, hf_energy_db, wav)
+        loaded = (content, f0, vuv_conf, energy_db, hf_energy_db, wav, item_sid)
         if self.cache_in_ram:
             self._cache[idx] = loaded
         return loaded
 
     def __getitem__(self, idx):
-        content, f0, vuv_conf, energy_db, hf_energy_db, wav = self._load_item(idx)
+        content, f0, vuv_conf, energy_db, hf_energy_db, wav, item_sid = self._load_item(idx)
         return _crop_and_augment(
-            content, f0, vuv_conf, energy_db, hf_energy_db, wav, self.sid,
-            self.hop_in, self.crop_frames, self.silence_aug_prob,
+            content, f0, vuv_conf, energy_db, hf_energy_db, wav, item_sid,
+            self.hop_in, self.crop_frames, self.silence_aug_prob, self.gain_aug_db,
         )
 
 
-def _crop_and_augment(content, f0, vuv_conf, energy_db, hf_energy_db, wav, sid, hop_in, C, silence_aug_prob):
+def _crop_and_augment(content, f0, vuv_conf, energy_db, hf_energy_db, wav, sid, hop_in, C, silence_aug_prob, gain_aug_db=0.0):
     n_frames = len(f0)
     if n_frames >= C:
         start = np.random.randint(0, n_frames - C + 1)
@@ -222,7 +260,16 @@ def _crop_and_augment(content, f0, vuv_conf, energy_db, hf_energy_db, wav, sid, 
         hf_energy_db = np.pad(hf_energy_db, (0, pad), mode="constant", constant_values=-100.0)
         wav = np.pad(wav, (0, pad * hop_in), mode="constant")
 
-    if np.random.rand() < silence_aug_prob:
+    if gain_aug_db > 0.0:
+        peak = float(np.max(np.abs(wav)))
+        max_gain_db = min(gain_aug_db, 20.0 * np.log10(0.96 / max(peak, 1e-4)))
+        g_db = float(np.random.uniform(-gain_aug_db, max(-gain_aug_db, max_gain_db)))
+        lin_g = float(10.0 ** (g_db / 20.0))
+        wav = (wav * lin_g).astype(np.float32)
+        energy_db = np.clip(energy_db + g_db, -120.0, 0.0).astype(np.float32)
+        hf_energy_db = np.clip(hf_energy_db + g_db, -120.0, 0.0).astype(np.float32)
+
+    if np.random.rand() < silence_aug_prob and C >= 30:
         sil_len = np.random.randint(12, min(28, C - 4))
         sil_start = np.random.randint(0, C - sil_len)
         sil_end = sil_start + sil_len
@@ -256,14 +303,25 @@ def _crop_and_augment(content, f0, vuv_conf, energy_db, hf_energy_db, wav, sid, 
 
 
 class CachedHSVCDataset(Dataset):
-    """Loads pre-extracted 48 kHz audio and aligned 100 Hz .npz features."""
+    """Loads pre-extracted 48 kHz audio and aligned 100 Hz .npz features (flat or 256-bucket sharded)."""
 
-    def __init__(self, items, feat_dir: str, hop_in: int = 480, crop_frames: int = 80, silence_aug_prob: float = 0.18):
-        self.items = [(it, os.path.join(feat_dir, f"{it['id']}.npz")) for it in items if os.path.exists(os.path.join(feat_dir, f"{it['id']}.npz"))]
+    def __init__(self, items, feat_dir: str, hop_in: int = 480, crop_frames: int = 80, silence_aug_prob: float = 0.18, gain_aug_db: float = 3.0):
+        self.items = []
+        for it in items:
+            cid = it["id"]
+            b = hashlib.md5(cid.encode("utf-8")).hexdigest()[:2]
+            fp = os.path.join(feat_dir, b, f"{cid}.npz")
+            if not os.path.exists(fp):
+                fp = os.path.join(feat_dir, f"{cid}.npz")
+            if os.path.exists(fp):
+                self.items.append((it, fp))
         self.hop_in = hop_in
         self.crop_frames = crop_frames
         self.silence_aug_prob = silence_aug_prob
+        self.gain_aug_db = float(gain_aug_db)
         self.total_duration_s = float(sum(it.get("duration", 0.0) for it, _ in self.items))
+        self.unique_sids = sorted({int(it["sid"]) for it, _ in self.items})
+        self.max_sid = max(self.unique_sids) if self.unique_sids else 0
 
     def __len__(self):
         return len(self.items)
@@ -271,17 +329,23 @@ class CachedHSVCDataset(Dataset):
     def __getitem__(self, idx):
         it, fp = self.items[idx]
         wav, _ = sf.read(it["path"], dtype="float32")
+        if wav.ndim > 1:
+            wav = wav.mean(axis=1)
         d = np.load(fp)
         n_frames = int(d["n_frames"])
         wav = wav[: n_frames * self.hop_in]
-        content = linear_upsample_content(d["content_50hz"], n_frames)
+        if "content_q" in d.files:
+            c50 = d["content_q"].astype(np.float32) * d["content_scale"].astype(np.float32)[:, None]
+        else:
+            c50 = d["content_50hz"].astype(np.float32)
+        content = linear_upsample_content(c50, n_frames)
         f0 = d["f0_100hz"].astype(np.float32)[:n_frames]
         vuv_conf = d["vuv_conf"].astype(np.float32)[:n_frames]
         energy_db = d["energy_db"].astype(np.float32)[:n_frames]
         hf_energy_db = d["hf_energy_db"].astype(np.float32)[:n_frames]
         return _crop_and_augment(
             content, f0, vuv_conf, energy_db, hf_energy_db, wav, int(it["sid"]),
-            self.hop_in, self.crop_frames, self.silence_aug_prob,
+            self.hop_in, self.crop_frames, self.silence_aug_prob, self.gain_aug_db,
         )
 
 
@@ -311,6 +375,8 @@ def train_hsvc(
     sample_rate: int = 0,
     batch_size: int = 6,
     device: str = "cuda",
+    content_anchor_weight: float = -1.0,
+    content_anchor_hinge: float = -1.0,
 ):
     if device.startswith("cuda") and torch.cuda.is_available():
         torch.backends.cuda.matmul.allow_tf32 = True
@@ -341,6 +407,61 @@ def train_hsvc(
         np.random.seed(tcfg["seed"])
 
         finetune_mode = bool(base_package and os.path.isfile(base_package))
+        if not finetune_mode:
+            mcfg.use_spec_res = False
+            if sample_rate and int(sample_rate) != mcfg.sample_rate:
+                for k, v in HSVCConfig.stft_params_for_sr(int(sample_rate), ref_sr=mcfg.ref_sample_rate).items():
+                    setattr(mcfg, k, v)
+
+        # Build dataset first so scratch pretraining can auto-size num_speakers from Gradio multi-speaker datasets
+        speaker_map = {model_name: 0}
+        manifest = None
+        if exp_dir:
+            ds = ApplioExpHSVCDataset(
+                exp_dir,
+                sr=int(sample_rate) if (finetune_mode and sample_rate) else mcfg.sample_rate,
+                hop_in=(int(sample_rate) // 100) if (finetune_mode and sample_rate) else mcfg.hop_in,
+                crop_frames=tcfg["crop_frames"],
+                silence_aug_prob=tcfg["silence_aug_prob"],
+                gain_aug_db=0.0 if finetune_mode else float(tcfg.get("gain_aug_db", 3.0)),
+                sid=0,
+                cache_in_ram=bool(cache_data_in_gpu),
+                multi_speaker=(not finetune_mode),
+            )
+            if (not finetune_mode) and len(ds.unique_sids) > 1:
+                speaker_map = {f"spk_{s}": s for s in ds.unique_sids}
+                mcfg.num_speakers = max(mcfg.num_speakers, ds.max_sid + 64)
+            num_workers = 0 if cache_data_in_gpu else 2
+            loader = DataLoader(
+                ds,
+                batch_size=min(batch_size, len(ds)),
+                shuffle=True,
+                num_workers=num_workers,
+                pin_memory=device.startswith("cuda"),
+                drop_last=False,
+            )
+            use_swap = (not finetune_mode) and (len(ds.unique_sids) > 1)
+            if epochs > 0:
+                steps = max(1, epochs * max(1, len(loader)))
+        else:
+            with open(manifest_path) as f:
+                manifest = json.load(f)
+            speaker_map = manifest.get("speaker_to_id", {model_name: 0})
+            ds = CachedHSVCDataset(
+                manifest["train"],
+                feat_dir,
+                hop_in=mcfg.hop_in,
+                crop_frames=tcfg["crop_frames"],
+                silence_aug_prob=tcfg["silence_aug_prob"],
+                gain_aug_db=0.0 if finetune_mode else float(tcfg.get("gain_aug_db", 3.0)),
+            )
+            if not finetune_mode:
+                mcfg.num_speakers = max(mcfg.num_speakers, int(manifest.get("num_speakers", ds.max_sid + 1)) + 64)
+            weights = [2.5 if str(it.get("domain", "")).startswith("singing") else 1.0 for it, _ in ds.items]
+            sampler = WeightedRandomSampler(weights, num_samples=max(len(ds) * 4, batch_size * 4), replacement=True)
+            loader = DataLoader(ds, batch_size=batch_size, sampler=sampler, num_workers=4, pin_memory=device.startswith("cuda"), drop_last=True)
+            use_swap = (not finetune_mode) and (len(ds.unique_sids) > 1)
+
         if finetune_mode:
             net_g, spk_map = HSVCGenerator.from_package(base_package, device=device)
             if sample_rate and int(sample_rate) != net_g.config.sample_rate:
@@ -363,11 +484,12 @@ def train_hsvc(
                     p.requires_grad_(False)
             print(f"[HSVC] Fine-tuning from base package: {base_package}", flush=True)
         else:
-            if sample_rate and int(sample_rate) != mcfg.sample_rate:
-                for k, v in HSVCConfig.stft_params_for_sr(int(sample_rate), ref_sr=mcfg.ref_sample_rate).items():
-                    setattr(mcfg, k, v)
             net_g = HSVCGenerator(mcfg).to(device)
-            print(f"[HSVC] Training from scratch ({config_path}, sr={mcfg.sample_rate} Hz)", flush=True)
+            print(
+                f"[HSVC] Pretraining from scratch ({config_path}, sr={mcfg.sample_rate} Hz, "
+                f"speakers={len(speaker_map)}, swap={'on' if use_swap else 'off'}, use_spec_res={mcfg.use_spec_res})",
+                flush=True,
+            )
 
         ema_g = copy.deepcopy(net_g).eval()
         for p in ema_g.parameters():
@@ -381,54 +503,57 @@ def train_hsvc(
 
         criterion = HSVCLoss(sr=mcfg.sample_rate, hop_in=mcfg.hop_in).to(device)
 
-        speaker_map = {model_name: 0}
-        if exp_dir:
-            ds = ApplioExpHSVCDataset(
-                exp_dir,
-                sr=mcfg.sample_rate,
-                hop_in=mcfg.hop_in,
-                crop_frames=tcfg["crop_frames"],
-                silence_aug_prob=tcfg["silence_aug_prob"],
-                sid=0,
-                cache_in_ram=bool(cache_data_in_gpu),
-            )
-            num_workers = 0 if cache_data_in_gpu else 2
-            loader = DataLoader(
-                ds,
-                batch_size=min(batch_size, len(ds)),
-                shuffle=True,
-                num_workers=num_workers,
-                pin_memory=device.startswith("cuda"),
-                drop_last=False,
-            )
-            use_swap = False
-            if epochs > 0:
-                steps = max(1, epochs * max(1, len(loader)))
-        else:
-            with open(manifest_path) as f:
-                manifest = json.load(f)
-            speaker_map = manifest.get("speaker_to_id", {model_name: 0})
-            ds = CachedHSVCDataset(manifest["train"], feat_dir, hop_in=mcfg.hop_in, crop_frames=tcfg["crop_frames"], silence_aug_prob=tcfg["silence_aug_prob"])
-            weights = [2.5 if it.get("domain") == "singing" else 1.0 for it, _ in ds.items]
-            sampler = WeightedRandomSampler(weights, num_samples=max(len(ds) * 4, batch_size * 4), replacement=True)
-            loader = DataLoader(ds, batch_size=batch_size, sampler=sampler, num_workers=4, pin_memory=device.startswith("cuda"), drop_last=True)
-            use_swap = (not finetune_mode) and (len({it["sid"] for it, _ in ds.items}) > 1)
+        ca_weight = float(tcfg.get("content_anchor_weight", 6.0)) if content_anchor_weight < 0 else float(content_anchor_weight)
+        ca_hinge = float(tcfg.get("content_anchor_hinge", 0.84)) if content_anchor_hinge < 0 else float(content_anchor_hinge)
+        content_anchor = None
+        cv_resampler = None
+        spk_adv = None
+        spk_critic = None
+        optim_sc = None
 
         if use_swap:
             spk_adv = UtteranceSpeakerAdversary(mcfg.bottleneck_dim, mcfg.num_speakers).to(device)
             spk_critic = HardenedSpectralSpeakerCritic(mcfg.num_speakers, sr=mcfg.sample_rate).to(device)
             optim_sc = torch.optim.AdamW(spk_critic.parameters(), lr=1e-3, betas=(0.9, 0.99), weight_decay=1e-4)
             spk_f0_lists = {}
-            for it, fp in ds.items:
-                f0_v = np.load(fp)["f0_100hz"]
-                v = f0_v[f0_v > 50.0]
-                if len(v) > 5:
-                    spk_f0_lists.setdefault(int(it["sid"]), []).append(float(np.median(v)))
+            seen_per_spk = {}
+            if exp_dir:
+                for _, _, f0p, item_sid in ds.items:
+                    if seen_per_spk.get(item_sid, 0) >= 12:
+                        continue
+                    seen_per_spk[item_sid] = seen_per_spk.get(item_sid, 0) + 1
+                    f0_v = np.load(f0p).astype(np.float32)
+                    v = f0_v[f0_v > 50.0]
+                    if len(v) > 5:
+                        spk_f0_lists.setdefault(int(item_sid), []).append(float(np.median(v)))
+            else:
+                for it, fp in ds.items:
+                    item_sid = int(it["sid"])
+                    if seen_per_spk.get(item_sid, 0) >= 12:
+                        continue
+                    seen_per_spk[item_sid] = seen_per_spk.get(item_sid, 0) + 1
+                    f0_v = np.load(fp)["f0_100hz"]
+                    v = f0_v[f0_v > 50.0]
+                    if len(v) > 5:
+                        spk_f0_lists.setdefault(item_sid, []).append(float(np.median(v)))
             spk_med_f0 = torch.full((mcfg.num_speakers,), 180.0, device=device)
             for k, vals in spk_f0_lists.items():
                 spk_med_f0[k] = float(np.median(vals))
-            valid_sids_t = torch.tensor(sorted(spk_f0_lists.keys()), dtype=torch.long, device=device)
+            valid_sids_t = torch.tensor(sorted(spk_f0_lists.keys()) or ds.unique_sids, dtype=torch.long, device=device)
+            if ca_weight > 0.0:
+                try:
+                    from backend.lib.utils import load_embedding
+
+                    content_anchor = load_embedding("contentvec").to(device).eval()
+                    for p in content_anchor.parameters():
+                        p.requires_grad_(False)
+                    cv_resampler = torchaudio.transforms.Resample(mcfg.sample_rate, 16000).to(device)
+                    print(f"[HSVC] Hinged ContentVec phonetic anchor enabled (weight={ca_weight}, hinge={ca_hinge})", flush=True)
+                except Exception as exc:
+                    print(f"[HSVC] Could not load ContentVec anchor ({exc}); continuing without phonetic anchor.", flush=True)
             optim_g = torch.optim.AdamW(list(net_g.parameters()) + list(spk_adv.parameters()), lr=tcfg["learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
+        elif not finetune_mode:
+            optim_g = torch.optim.AdamW(net_g.parameters(), lr=tcfg["learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
         else:
             optim_g = torch.optim.AdamW(
                 [
@@ -452,6 +577,11 @@ def train_hsvc(
                 net_g.load_state_dict(ck["net_g"])
                 ema_g.load_state_dict(ck["ema_g"])
                 net_d.load_state_dict(ck["net_d"])
+                if use_swap and "spk_adv" in ck and "spk_critic" in ck:
+                    spk_adv.load_state_dict(ck["spk_adv"])
+                    spk_critic.load_state_dict(ck["spk_critic"])
+                    if "optim_sc" in ck:
+                        optim_sc.load_state_dict(ck["optim_sc"])
                 optim_g.load_state_dict(ck["optim_g"])
                 optim_d.load_state_dict(ck["optim_d"])
                 step = int(ck.get("step", 0))
@@ -465,6 +595,7 @@ def train_hsvc(
         dataset_length_str = _format_duration(getattr(ds, "total_duration_s", 0.0))
         creation_date = datetime.datetime.now().isoformat()
         last_epoch_export = None
+        last_disc_export = None
 
         def _make_meta(ep: int, st: int) -> dict:
             return {
@@ -477,18 +608,23 @@ def train_hsvc(
             }
 
         def _save_resume(ep: int, st: int):
-            torch.save(
-                {
-                    "epoch": ep,
-                    "step": st,
-                    "net_g": net_g.state_dict(),
-                    "ema_g": ema_g.state_dict(),
-                    "net_d": net_d.state_dict(),
-                    "optim_g": optim_g.state_dict(),
-                    "optim_d": optim_d.state_dict(),
-                },
-                resume_ckpt,
-            )
+            payload = {
+                "epoch": ep,
+                "step": st,
+                "net_g": net_g.state_dict(),
+                "ema_g": ema_g.state_dict(),
+                "net_d": net_d.state_dict(),
+                "optim_g": optim_g.state_dict(),
+                "optim_d": optim_d.state_dict(),
+            }
+            if use_swap and spk_adv is not None and spk_critic is not None and optim_sc is not None:
+                payload["spk_adv"] = spk_adv.state_dict()
+                payload["spk_critic"] = spk_critic.state_dict()
+                payload["optim_sc"] = optim_sc.state_dict()
+            torch.save(payload, resume_ckpt)
+
+        def _export_disc(path: str, st: int):
+            torch.save({"architecture": "hsvc_disc", "step": st, "model": net_d.state_dict()}, path)
 
         t0 = time.time()
         print(
@@ -498,6 +634,7 @@ def train_hsvc(
         )
 
         use_amp = device.startswith("cuda")
+        amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
         while step < steps:
             epoch_idx += 1
             for batch in loader:
@@ -506,7 +643,7 @@ def train_hsvc(
                 content, f0, vuv_conf, energy_db, hf_energy_db, wave, sid = [b.to(device, non_blocking=True) for b in batch]
                 active_mask = (energy_db > -55.0).float()
 
-                if use_swap:
+                if use_swap and (step < 70000 or step % 2 == 0):
                     spk_critic.requires_grad_(True); spk_critic.train()
                     sc_logits_real, _ = spk_critic(wave, active_mask, apply_specaug=True)
                     loss_sc = F.cross_entropy(sc_logits_real, sid, label_smoothing=0.1)
@@ -516,17 +653,23 @@ def train_hsvc(
                         _, clean_emb = spk_critic(wave, active_mask, apply_specaug=False)
                         spk_critic.update_centroids(clean_emb, sid)
 
-                with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp):
-                    y_hat, z_content, _ = net_g(content, f0, vuv_conf, energy_db, hf_energy_db, sid, return_bottleneck=True)
+                if (not finetune_mode) and np.random.rand() < 0.35:
+                    c_scale = 1.0 + 0.05 * torch.randn(content.shape[0], 1, content.shape[-1], device=device)
+                    content_g = content * c_scale + 0.025 * torch.randn_like(content)
+                else:
+                    content_g = content
+
+                with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                    y_hat, z_content, _ = net_g(content_g, f0, vuv_conf, energy_db, hf_energy_db, sid, return_bottleneck=True)
 
                 total_s = wave.shape[-1]
                 d_start = int(np.random.randint(0, total_s - disc_samples + 1)) if total_s > disc_samples else 0
                 wave_d, yhat_d = wave[..., d_start : d_start + disc_samples], y_hat[..., d_start : d_start + disc_samples]
 
-                adv_weight = 0.7 if finetune_mode else min(1.0, max(0.0, (step - adv_warmup) / 400.0))
+                adv_weight = 0.7 if finetune_mode else min(1.0, max(0.0, (step - adv_warmup) / 1000.0))
                 loss_d_val = 0.0
                 if step >= adv_warmup:
-                    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp):
+                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         y_d_r, y_d_g, _, _ = net_d(wave_d, yhat_d.detach())
                         loss_d, _, _ = discriminator_loss(y_d_r, y_d_g)
                     optim_d.zero_grad(set_to_none=True); loss_d.backward()
@@ -539,43 +682,57 @@ def train_hsvc(
                     + 6.0 * losses["delta"] + 3.0 * losses["rms"] + 35.0 * losses["silence"]
                 )
                 if use_swap:
-                    grl_ramp = min(1.0, step / 1500.0)
-                    u_logits = spk_adv(z_content.float(), active_mask, lambd=tcfg["grl_weight"] * grl_ramp)
+                    grl_ramp = min(1.0, step / 4000.0)
+                    u_logits = spk_adv(z_content.float(), active_mask, lambd=float(tcfg.get("grl_weight", 0.25)) * grl_ramp)
                     spk_critic.requires_grad_(False); spk_critic.eval()
                     sc_logits_r, sc_emb_r = spk_critic(y_hat, active_mask, apply_specaug=False)
                     loss_spk_r = (
-                        0.25 * F.cross_entropy(sc_logits_r, sid, label_smoothing=0.1)
-                        + (1.0 - F.cosine_similarity(sc_emb_r, spk_critic.centroids[sid], dim=-1)).mean()
+                        0.35 * F.cross_entropy(sc_logits_r, sid, label_smoothing=0.1)
+                        + 1.5 * (1.0 - F.cosine_similarity(sc_emb_r, spk_critic.centroids[sid], dim=-1)).mean()
                     )
-                    loss_g1 = loss_g1 + 0.5 * F.cross_entropy(u_logits, sid) + 0.35 * loss_spk_r
+                    loss_g1 = loss_g1 + 0.80 * F.cross_entropy(u_logits, sid) + (0.45 if adv_weight > 0.0 else 0.25) * loss_spk_r
 
                 if step >= adv_warmup and adv_weight > 0.0:
                     net_d.requires_grad_(False)
-                    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp):
+                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         _, y_d_g, fmap_r, fmap_g = net_d(wave_d, yhat_d)
                     loss_g1 = loss_g1 + adv_weight * (generator_loss(y_d_g)[0] + 1.5 * feature_loss(fmap_r, fmap_g))
                     net_d.requires_grad_(True)
 
                 optim_g.zero_grad(set_to_none=True); loss_g1.backward()
 
-                if use_swap and step >= tcfg["swap_start_steps"] and (step % tcfg.get("swap_every", 3) == 0):
+                if use_swap and step >= tcfg["swap_start_steps"] and (step % tcfg.get("swap_every", 2) == 0):
                     rand_idx = torch.randint(0, len(valid_sids_t), (sid.shape[0],), device=device)
                     tgt_sid = valid_sids_t[rand_idx]
                     tgt_sid = torch.where(tgt_sid == sid, valid_sids_t[(rand_idx + 1) % len(valid_sids_t)], tgt_sid)
                     ratio = (spk_med_f0[tgt_sid] / spk_med_f0[sid].clamp_min(60.0)).clamp(0.65, 1.55)
-                    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp):
-                        y_swap = net_g(content, f0 * ratio.unsqueeze(1), vuv_conf, energy_db, hf_energy_db, tgt_sid)
+                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                        y_swap = net_g(content_g, f0 * ratio.unsqueeze(1), vuv_conf, energy_db, hf_energy_db, tgt_sid)
                     sc_logits_s, sc_emb_s = spk_critic(y_swap, active_mask, apply_specaug=True)
                     loss_swap_ce = F.cross_entropy(sc_logits_s, tgt_sid, label_smoothing=0.1)
                     loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
                     loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
                     net_d.requires_grad_(False)
-                    with torch.amp.autocast(device_type="cuda", dtype=torch.bfloat16, enabled=use_amp):
+                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         _, y_d_s, _, _ = net_d(wave_d, y_swap[..., d_start : d_start + disc_samples])
                     loss_swap_adv = generator_loss(y_d_s)[0]
                     net_d.requires_grad_(True)
-                    swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 1000.0)
-                    (swap_ramp * (0.30 * loss_swap_ce + 1.5 * loss_swap_cos + 2.5 * loss_swap_rms + 0.4 * loss_swap_adv)).backward()
+                    swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 3000.0)
+                    swap_loss = 0.90 * loss_swap_ce + 4.0 * loss_swap_cos + 2.0 * loss_swap_rms + 0.5 * loss_swap_adv
+                    if content_anchor is not None:
+                        n_ca = min(6, y_swap.shape[0])
+                        ys_16k = cv_resampler(y_swap[:n_ca, 0].float())
+                        with torch.no_grad():
+                            w_16k = cv_resampler(wave[:n_ca, 0].float())
+                        with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                            cv_swap = content_anchor(ys_16k)["last_hidden_state"]
+                            with torch.no_grad():
+                                cv_ref = content_anchor(w_16k)["last_hidden_state"]
+                        m_cv = F.interpolate(active_mask[:n_ca].unsqueeze(1), size=cv_swap.shape[1], mode="nearest")[:, 0]
+                        cos_c = F.cosine_similarity(cv_swap.float(), cv_ref.float(), dim=-1)
+                        loss_swap_content = (F.relu(ca_hinge - cos_c) * m_cv).sum() / m_cv.sum().clamp_min(1.0)
+                        swap_loss = swap_loss + ca_weight * loss_swap_content
+                    (swap_ramp * swap_loss).backward()
 
                 torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0)
                 optim_g.step(); sched_g.step()
@@ -608,11 +765,24 @@ def train_hsvc(
                         except OSError:
                             pass
                     last_epoch_export = ep_path
+                    if not finetune_mode:
+                        d_ep_path = os.path.join(output_dir, f"{model_name}_{epoch_idx}e_{step}s_d.pth")
+                        _export_disc(d_ep_path, step)
+                        if save_only_latest and last_disc_export and os.path.isfile(last_disc_export) and last_disc_export != d_ep_path:
+                            try:
+                                os.remove(last_disc_export)
+                            except OSError:
+                                pass
+                        last_disc_export = d_ep_path
 
         _save_resume(epoch_idx, step)
         pkg_path = os.path.join(output_dir, f"{model_name}.pth")
         final_meta = _make_meta(epoch_idx, step)
         ema_g.export_package(pkg_path, speaker_map=speaker_map, fp16=fp16_export, metadata=final_meta)
+        if not finetune_mode:
+            disc_path = os.path.join(output_dir, f"{model_name}_d.pth")
+            _export_disc(disc_path, step)
+            print(f"[HSVC] Exported pretrained Discriminator -> {disc_path}", flush=True)
         try:
             sr_label = "44.1k" if mcfg.sample_rate == 44100 else f"{mcfg.sample_rate // 1000}k"
             with open(os.path.join(output_dir, "model_info.json"), "w", encoding="utf-8") as mf:
@@ -659,6 +829,8 @@ if __name__ == "__main__":
     p.add_argument("--batch-size", type=int, default=6)
     p.add_argument("--gpu", default="", help="Applio GPU specifier (e.g. '0', '0-1', or '-' for CPU)")
     p.add_argument("--device", default="cuda")
+    p.add_argument("--content-anchor-weight", type=float, default=-1.0, help="Hinged ContentVec phonetic anchor weight during multi-speaker pretraining (-1 uses config default 6.0; 0 disables)")
+    p.add_argument("--content-anchor-hinge", type=float, default=-1.0, help="Hinged ContentVec cosine floor (-1 uses config default 0.84)")
     args = p.parse_args()
     out_dir = args.output_dir or args.exp_dir or os.path.join("logs", args.model_name)
     resolved_dev = _resolve_device(args.device, args.gpu)
@@ -682,4 +854,6 @@ if __name__ == "__main__":
         sample_rate=args.sample_rate,
         batch_size=args.batch_size,
         device=resolved_dev,
+        content_anchor_weight=args.content_anchor_weight,
+        content_anchor_hinge=args.content_anchor_hinge,
     )

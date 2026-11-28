@@ -523,16 +523,23 @@ def run_train_script(
             )
         if pretrained:
             if custom_pretrained:
-                pg = g_pretrained_path or ""
-                pd = d_pretrained_path or ""
-                if not (pg and os.path.isfile(pg) and os.path.getsize(pg) > 0):
-                    raise ValueError(
-                        "Custom pretrained HSVC generator file must exist and be non-empty."
+                pg = (g_pretrained_path or "").strip()
+                pd = (d_pretrained_path or "").strip()
+                if not pg:
+                    print(
+                        "[HSVC] Empty pretrained generator path -> training a new HSVC pretrained from scratch.",
+                        flush=True,
                     )
-                if pd and not (os.path.isfile(pd) and os.path.getsize(pd) > 0):
-                    raise ValueError(
-                        "Custom pretrained HSVC discriminator file must exist and be non-empty."
-                    )
+                    pg, pd = "", ""
+                else:
+                    if not (os.path.isfile(pg) and os.path.getsize(pg) > 0):
+                        raise ValueError(
+                            "Custom pretrained HSVC generator file must exist and be non-empty."
+                        )
+                    if pd and not (os.path.isfile(pd) and os.path.getsize(pd) > 0):
+                        raise ValueError(
+                            "Custom pretrained HSVC discriminator file must exist and be non-empty."
+                        )
             else:
                 pg, pd = pretrained_selector("HSVC", sr_int)
         else:

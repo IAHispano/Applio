@@ -38,7 +38,9 @@
     "adv_warmup_steps": 1000,
     "swap_start_steps": 3000,
     "swap_every": 2,
-    "grl_weight": 0.12,
+    "grl_weight": 0.25,
+    "content_anchor_weight": 6.0,
+    "content_anchor_hinge": 0.84,
     "ema_decay": 0.9995,
     "silence_aug_prob": 0.18,
     "gain_aug_db": 3.0
