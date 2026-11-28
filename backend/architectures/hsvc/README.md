@@ -40,6 +40,8 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 - [`discriminators.py`](discriminators.py) — `DualDomainDiscriminator` (compact MPD + 3-scale Hann-windowed Multi-Resolution STFT discriminators), utterance-level GRL `UtteranceSpeakerAdversary`, and SpecAugment-hardened `HardenedSpectralSpeakerCritic`.
 - [`losses.py`](losses.py) — `HSVCLoss`: 4-scale MR-STFT spectral convergence + log-magnitude, HF-weighted log-Mel L1, temporal/frequency Mel deltas, 10 ms RMS loudness matching, and explicit silence-floor suppression.
 - [`streaming.py`](streaming.py) — `HSVCStreamer`: bounded-context, phase-continuous overlap-add streaming wrapper.
+- [`prepare_pretrain.py`](prepare_pretrain.py) — Manifest builder (`<dir>/<speaker>/*` or `<dir>/<domain>/<speaker>/*`) & resumable sharded int8+scale feature extractor for pretraining HSVC on any custom corpus.
+- [`pretrain.py`](pretrain.py) — Full multi-speaker & multilingual HSVC base pretraining pipeline (XLS-R temperature sampling, hinged ContentVec phonetic anchor, cross-speaker swap + GRL, silence augmentation, optional warm-start, FP32/FP16/D export).
 
 ### Key Design Choices
 - **Single Universal Pretrained Across Sample Rates (`24k / 32k / 40k / 44.1k / 48k`)**: Unlike HiFi-GAN's fixed-stride transposed convolutions, HSVC operates at constant `100 Hz / 200 Hz` frame rates and constant `23.4375 Hz` FFT bin spacing (`n_fft_dec = 2 * round(2048 * sr / 48000 / 2)`), slicing the 48 kHz physical-Hz ERB & minimum-phase filter basis and applying `sqrt(sr / 48000)` source density normalization. One `hsvc_base_48k.pth` adapts zero-shot (within `±0.07 dB` RMS) and fine-tunes natively at **32 kHz, 40 kHz, 44.1 kHz, or 48 kHz** via `model.adapt_sample_rate(target_sr)` — no separate per-sample-rate pretrains required.
@@ -81,3 +83,41 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
   python -m backend.lib.tools.hsvc_convert_sr --input models/pretraineds/hsvc/hsvc_base_48k.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
+
+---
+
+## Pretraining HSVC on Custom Datasets
+
+You can pretrain a new HSVC base model from scratch (or continue/warm-start from an existing HSVC checkpoint) on any multi-speaker, multilingual, speech, or singing dataset in two steps:
+
+### 1. Organize Audio & Extract Compact Features
+Arrange your audio as either `<dataset_dir>/<speaker>/*.flac` or `<dataset_dir>/<domain>/<speaker>/*.flac` (domains starting with `singing` are automatically balanced in the singing pool, and language tags like `speech_es` or `singing_ja` are inferred automatically):
+
+```bash
+python -m backend.architectures.hsvc.prepare_pretrain \
+  --dataset-dir /path/to/my_corpus \
+  --manifest logs/my_pretrain/manifest.json \
+  --feat-dir logs/my_pretrain/features \
+  --holdout-speakers spk_eval_1,spk_eval_2
+```
+
+*(Already have a `manifest.json`, e.g., from `blaise-tk/hsvc-48k-flac-756h`? Omit `--dataset-dir` and pass `--manifest` directly.)*
+
+### 2. Run Multi-Speaker Base Pretraining
+```bash
+python -m backend.architectures.hsvc.pretrain \
+  --manifest logs/my_pretrain/manifest.json \
+  --feat-dir logs/my_pretrain/features \
+  --out-dir logs/my_pretrain/checkpoints \
+  --export-prefix hsvc_base_48k_custom \
+  --steps 150000 \
+  --sampling-alpha 0.5 \
+  --singing-ratio 0.25 \
+  --content-anchor-weight 6.0 \
+  --content-anchor-hinge 0.84 \
+  --grl-lambda 0.25
+```
+
+- Pass `--init-from models/pretraineds/hsvc/hsvc_base_48k.pth --init-disc models/pretraineds/hsvc/hsvc_base_48k_d.pth` to warm-start from an existing pretrained base (speaker tables expand & re-initialize automatically).
+- Pass `--resume` to resume cleanly from `<out-dir>/latest_ckpt.pt`.
+- Exports `<export-prefix>.pth` (FP32), `<export-prefix>_fp16.pth` (FP16), and `<export-prefix>_d.pth` (Discriminator) at every `--save-every` milestone.
