@@ -59,7 +59,15 @@ def model_blender(name, path1, path2, ratio):
         opt = OrderedDict()
         opt["weight"] = {}
         for key in ckpt1.keys():
-            if key == "emb_g.weight" and ckpt1[key].shape != ckpt2[key].shape:
+            if (
+                key
+                in (
+                    "emb_g.weight",
+                    "timbre_bank.global_emb.weight",
+                    "timbre_bank.proto_values.weight",
+                )
+                and ckpt1[key].shape != ckpt2[key].shape
+            ):
                 min_shape0 = min(ckpt1[key].shape[0], ckpt2[key].shape[0])
                 opt["weight"][key] = (
                     ratio * (ckpt1[key][:min_shape0].float())

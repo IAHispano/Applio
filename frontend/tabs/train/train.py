@@ -59,12 +59,16 @@ os.makedirs(pretraineds_custom_path_relative, exist_ok=True)
 def get_pretrained_list(suffix):
     results = []
     for dirpath, _, filenames in os.walk(pretraineds_custom_path_relative):
+        fname_set = {f.lower() for f in filenames}
         for filename in filenames:
             if not filename.endswith(".pth"):
                 continue
             low = filename.lower()
+            stem = low[:-4]
             is_hsvc_disc = low.endswith("_d.pth")
-            is_hsvc_gen = ("hsvc" in low) and not is_hsvc_disc
+            is_hsvc_gen = (
+                ("hsvc" in low) or (f"{stem}_d.pth" in fname_set)
+            ) and not is_hsvc_disc
             if (suffix == "G" and ("G" in filename or is_hsvc_gen)) or (
                 suffix == "D" and ("D" in filename or is_hsvc_disc)
             ):
