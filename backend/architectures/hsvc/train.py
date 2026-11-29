@@ -392,15 +392,11 @@ def train_hsvc(
         _cleanup_exp_dir(output_dir, model_name)
 
     _register_pid(exp_dir or output_dir, add=True)
-    writer = None
-    try:
-        from torch.utils.tensorboard import SummaryWriter
-
-        writer = SummaryWriter(log_dir=output_dir)
-    except Exception:
-        writer = None
+    tb = None
 
     try:
+        from backend.architectures.hsvc.tensorboard_logger import HSVCTensorBoardLogger
+
         tcfg = cfg_json["train"]
         mcfg = HSVCConfig.from_dict(cfg_json["model"])
         torch.manual_seed(tcfg["seed"])
@@ -627,6 +623,19 @@ def train_hsvc(
             torch.save({"architecture": "hsvc_disc", "step": st, "model": net_d.state_dict()}, path)
 
         t0 = time.time()
+        tb = HSVCTensorBoardLogger(output_dir, sample_rate=mcfg.sample_rate, hop_in=mcfg.hop_in)
+        tb.log_run_summary(
+            {
+                "Model Name": model_name,
+                "Architecture": f"HSVC ({'Fine-Tune' if finetune_mode else 'Pretrain from Scratch'})",
+                "Sample Rate": f"{mcfg.sample_rate} Hz (use_spec_res={mcfg.use_spec_res})",
+                "Parameters": f"G={sum(p.numel() for p in net_g.parameters())/1e6:.2f}M · D={sum(p.numel() for p in net_d.parameters())/1e6:.2f}M",
+                "Dataset": f"{len(ds):,} clips ({dataset_length_str}) · {len(speaker_map)} speaker(s)",
+                "Training": f"{steps:,} steps · batch_size={batch_size} · swap={'on' if use_swap else 'off'}",
+                "Device": torch.cuda.get_device_name(0) if device.startswith("cuda") and torch.cuda.is_available() else device,
+            },
+            use_swap=use_swap,
+        )
         print(
             f"[HSVC] Training '{model_name}' on {device} for {steps} steps "
             f"({len(ds)} clips, {dataset_length_str}, batch_size={batch_size})...",
@@ -635,13 +644,26 @@ def train_hsvc(
 
         use_amp = device.startswith("cuda")
         amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+        preview_sample = None
+        last_swap_tb = {}
         while step < steps:
             epoch_idx += 1
             for batch in loader:
                 if step >= steps:
                     break
+                step_t0 = time.perf_counter()
                 content, f0, vuv_conf, energy_db, hf_energy_db, wave, sid = [b.to(device, non_blocking=True) for b in batch]
                 active_mask = (energy_db > -55.0).float()
+                if preview_sample is None:
+                    preview_sample = (
+                        content[:1].detach().cpu(),
+                        f0[:1].detach().cpu(),
+                        vuv_conf[:1].detach().cpu(),
+                        energy_db[:1].detach().cpu(),
+                        hf_energy_db[:1].detach().cpu(),
+                        wave[:1].detach().cpu(),
+                        sid[:1].detach().cpu(),
+                    )
 
                 if use_swap and (step < 70000 or step % 2 == 0):
                     spk_critic.requires_grad_(True); spk_critic.train()
@@ -652,6 +674,7 @@ def train_hsvc(
                         spk_critic.eval()
                         _, clean_emb = spk_critic(wave, active_mask, apply_specaug=False)
                         spk_critic.update_centroids(clean_emb, sid)
+                    last_swap_tb["speaker_critic_acc"] = float((sc_logits_real.argmax(-1) == sid).float().mean().item())
 
                 if (not finetune_mode) and np.random.rand() < 0.35:
                     c_scale = 1.0 + 0.05 * torch.randn(content.shape[0], 1, content.shape[-1], device=device)
@@ -668,12 +691,14 @@ def train_hsvc(
 
                 adv_weight = 0.7 if finetune_mode else min(1.0, max(0.0, (step - adv_warmup) / 1000.0))
                 loss_d_val = 0.0
+                grad_norm_d = None
                 if step >= adv_warmup:
                     with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         y_d_r, y_d_g, _, _ = net_d(wave_d, yhat_d.detach())
                         loss_d, _, _ = discriminator_loss(y_d_r, y_d_g)
                     optim_d.zero_grad(set_to_none=True); loss_d.backward()
-                    torch.nn.utils.clip_grad_norm_(net_d.parameters(), 10.0); optim_d.step()
+                    grad_norm_d = float(torch.nn.utils.clip_grad_norm_(net_d.parameters(), 10.0))
+                    optim_d.step()
                     loss_d_val = float(loss_d.item())
 
                 losses = criterion(wave, y_hat, energy_db=energy_db)
@@ -683,20 +708,30 @@ def train_hsvc(
                 )
                 if use_swap:
                     grl_ramp = min(1.0, step / 4000.0)
-                    u_logits = spk_adv(z_content.float(), active_mask, lambd=float(tcfg.get("grl_weight", 0.25)) * grl_ramp)
+                    grl_lam = float(tcfg.get("grl_weight", 0.25)) * grl_ramp
+                    u_logits = spk_adv(z_content.float(), active_mask, lambd=grl_lam)
+                    loss_grl = F.cross_entropy(u_logits, sid)
                     spk_critic.requires_grad_(False); spk_critic.eval()
                     sc_logits_r, sc_emb_r = spk_critic(y_hat, active_mask, apply_specaug=False)
                     loss_spk_r = (
                         0.35 * F.cross_entropy(sc_logits_r, sid, label_smoothing=0.1)
                         + 1.5 * (1.0 - F.cosine_similarity(sc_emb_r, spk_critic.centroids[sid], dim=-1)).mean()
                     )
-                    loss_g1 = loss_g1 + 0.80 * F.cross_entropy(u_logits, sid) + (0.45 if adv_weight > 0.0 else 0.25) * loss_spk_r
+                    loss_g1 = loss_g1 + 0.80 * loss_grl + (0.45 if adv_weight > 0.0 else 0.25) * loss_spk_r
+                    last_swap_tb["grl_loss"] = float(loss_grl.item())
+                    last_swap_tb["grl_lambda"] = float(grl_lam)
 
+                adv_gen_val = 0.0
+                feat_match_val = 0.0
                 if step >= adv_warmup and adv_weight > 0.0:
                     net_d.requires_grad_(False)
                     with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         _, y_d_g, fmap_r, fmap_g = net_d(wave_d, yhat_d)
-                    loss_g1 = loss_g1 + adv_weight * (generator_loss(y_d_g)[0] + 1.5 * feature_loss(fmap_r, fmap_g))
+                    l_gen = generator_loss(y_d_g)[0]
+                    l_fm = feature_loss(fmap_r, fmap_g)
+                    adv_gen_val = float(l_gen.item())
+                    feat_match_val = float(l_fm.item())
+                    loss_g1 = loss_g1 + adv_weight * (l_gen + 1.5 * l_fm)
                     net_d.requires_grad_(True)
 
                 optim_g.zero_grad(set_to_none=True); loss_g1.backward()
@@ -749,6 +784,7 @@ def train_hsvc(
                         loss_sub = (F.relu((ev_sub_w - ev_sub_s) - 9.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
                         loss_low = (F.relu((ev_low_w - ev_low_s) - 6.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
                         loss_swap_low = 1.0 * loss_sub + 0.6 * loss_low
+                        last_swap_tb["swap_sub_gap_db"] = float((ev_sub_s - ev_sub_w).mean().item())
                     else:
                         loss_swap_low = torch.tensor(0.0, device=device)
                     net_d.requires_grad_(False)
@@ -775,20 +811,51 @@ def train_hsvc(
                         cos_c = F.cosine_similarity(cv_swap.float(), cv_ref.float(), dim=-1)
                         loss_swap_content = (F.relu(ca_hinge - cos_c) * m_cv).sum() / m_cv.sum().clamp_min(1.0)
                         swap_loss = swap_loss + ca_weight * loss_swap_content
+                        last_swap_tb["swap_phonetic_cos"] = float((cos_c * m_cv).sum().item() / m_cv.sum().clamp_min(1.0).item())
+                    last_swap_tb["swap_target_acc"] = float((sc_logits_s.argmax(-1) == tgt_sid).float().mean().item())
+                    last_swap_tb["swap_hf_gap_db"] = float((e_hf_s - e_hf_w).mean().item())
+                    last_swap_tb["swap_rms_loss"] = float(loss_swap_rms.item())
+                    last_swap_tb["swap_adv_loss"] = float(loss_swap_adv.item())
                     (swap_ramp * swap_loss).backward()
 
-                torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0)
+                grad_norm_g = float(torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0))
                 optim_g.step(); sched_g.step()
                 if step >= adv_warmup:
                     sched_d.step()
                 update_ema(ema_g, net_g, decay=min(0.995 if finetune_mode else tcfg["ema_decay"], (1.0 + step) / (10.0 + step)))
                 step += 1
+                step_ms = (time.perf_counter() - step_t0) * 1000.0
 
-                if writer is not None and (step % 25 == 0 or step == steps):
-                    writer.add_scalar("loss/mel", float(losses["mel"].item()), step)
-                    writer.add_scalar("loss/stft_mag", float(losses["stft_mag"].item()), step)
-                    writer.add_scalar("loss/silence", float(losses["silence"].item()), step)
-                    writer.add_scalar("loss/disc", loss_d_val, step)
+                if tb.enabled and (step == 1 or step % 25 == 0 or step == steps):
+                    tb.log_step_scalars(
+                        step=step,
+                        losses=losses,
+                        loss_g_total=float(loss_g1.item()),
+                        loss_d=loss_d_val,
+                        adv_gen=adv_gen_val,
+                        feat_match=feat_match_val,
+                        adv_weight=adv_weight,
+                        optim_g=optim_g,
+                        optim_d=optim_d,
+                        grad_norm_g=grad_norm_g,
+                        grad_norm_d=grad_norm_d,
+                        step_ms=step_ms,
+                        batch_audio_sec=float(wave.shape[0] * wave.shape[-1]) / float(mcfg.sample_rate),
+                        epoch=epoch_idx,
+                        wave_sample=wave[0],
+                        yhat_sample=y_hat[0],
+                        energy_sample=energy_db[0],
+                        swap_metrics=last_swap_tb if use_swap else None,
+                    )
+
+                if tb.enabled and preview_sample is not None and (step == 1 or step % 500 == 0 or step == steps):
+                    swap_sid_p = None
+                    if use_swap and len(valid_sids_t) > 1:
+                        src_s = int(preview_sample[6][0].item())
+                        alt = [int(x) for x in valid_sids_t.tolist() if int(x) != src_s]
+                        if alt:
+                            swap_sid_p = torch.tensor([alt[0]], dtype=torch.long)
+                    tb.log_media_preview(step, ema_g, *preview_sample, swap_sid_1=swap_sid_p)
 
                 if step % 100 == 0 or step == steps:
                     print(
@@ -799,6 +866,14 @@ def train_hsvc(
 
             if save_every_epoch > 0 and epoch_idx % save_every_epoch == 0:
                 _save_resume(epoch_idx, step)
+                if tb.enabled and preview_sample is not None and (step % 500 != 0):
+                    swap_sid_p = None
+                    if use_swap and len(valid_sids_t) > 1:
+                        src_s = int(preview_sample[6][0].item())
+                        alt = [int(x) for x in valid_sids_t.tolist() if int(x) != src_s]
+                        if alt:
+                            swap_sid_p = torch.tensor([alt[0]], dtype=torch.long)
+                    tb.log_media_preview(step, ema_g, *preview_sample, swap_sid_1=swap_sid_p)
                 if save_every_weights:
                     ep_path = os.path.join(output_dir, f"{model_name}_{epoch_idx}e_{step}s.pth")
                     ema_g.export_package(ep_path, speaker_map=speaker_map, fp16=fp16_export, metadata=_make_meta(epoch_idx, step))
@@ -845,8 +920,8 @@ def train_hsvc(
         print(f"[HSVC] Exported final HSVC package -> {pkg_path} ({time.time()-t0:.1f}s)", flush=True)
         return pkg_path
     finally:
-        if writer is not None:
-            writer.close()
+        if tb is not None:
+            tb.close()
         _register_pid(exp_dir or output_dir, add=False)
 
 

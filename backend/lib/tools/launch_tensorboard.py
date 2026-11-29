@@ -1,5 +1,8 @@
+import json
 import logging
+import os
 import threading
+import urllib.parse
 from tensorboard import program
 
 from backend.lib.user_config import get_logs_dir
@@ -8,6 +11,57 @@ log_path = get_logs_dir()
 _tb_url = None
 _tb_thread = None
 _tb_ready = threading.Event()
+
+
+def _build_pinned_query(logs_root: str) -> str:
+    """Return pinnedCards query matching the most recently modified run (HSVC or RVC)."""
+    hsvc_cards = [
+        {"plugin": "scalars", "tag": "01_Overview/mel_loss"},
+        {"plugin": "scalars", "tag": "01_Overview/stft_mag_loss"},
+        {"plugin": "scalars", "tag": "01_Overview/rms_dynamics_corr"},
+        {"plugin": "scalars", "tag": "01_Overview/silence_floor_dbfs"},
+        {"plugin": "scalars", "tag": "01_Overview/generator_total"},
+        {"plugin": "scalars", "tag": "01_Overview/discriminator_loss"},
+    ]
+    rvc_cards = [
+        {"plugin": "scalars", "tag": "loss/g/total"},
+        {"plugin": "scalars", "tag": "loss/d/total"},
+        {"plugin": "scalars", "tag": "loss/g/kl"},
+        {"plugin": "scalars", "tag": "loss/g/mel"},
+    ]
+    latest_is_hsvc = False
+    latest_mtime = -1.0
+    try:
+        for root, _, files in os.walk(logs_root):
+            for fn in files:
+                if fn.startswith("events.out.tfevents."):
+                    fp = os.path.join(root, fn)
+                    mt = os.path.getmtime(fp)
+                    if mt > latest_mtime:
+                        latest_mtime = mt
+                        is_hsvc = any(
+                            f.startswith("hsvc_") or f.endswith("_hsvc.pth") or f == "hsvc_resume.pt"
+                            for f in files
+                        )
+                        if not is_hsvc:
+                            try:
+                                with open(fp, "rb") as ef:
+                                    head = ef.read(131072)
+                                if b"01_Overview/" in head or b"Run_Summary" in head:
+                                    is_hsvc = True
+                            except Exception:
+                                pass
+                        if not is_hsvc and "model_info.json" in files:
+                            try:
+                                with open(os.path.join(root, "model_info.json"), encoding="utf-8") as mf:
+                                    is_hsvc = json.load(mf).get("architecture") == "hsvc"
+                            except Exception:
+                                pass
+                        latest_is_hsvc = is_hsvc
+    except Exception:
+        pass
+    cards = hsvc_cards if latest_is_hsvc else rvc_cards
+    return "?pinnedCards=" + urllib.parse.quote(json.dumps(cards, separators=(",", ":")))
 
 
 def get_tb_url():
@@ -19,9 +73,19 @@ def launch_tensorboard_pipeline():
     logging.getLogger("tensorboard").setLevel(logging.WARNING)
 
     tb = program.TensorBoard()
-    tb.configure(argv=[None, "--logdir", log_path, "--path_prefix", "/tensorboard"])
+    tb.configure(
+        argv=[
+            None,
+            "--logdir",
+            log_path,
+            "--path_prefix",
+            "/tensorboard",
+            "--samples_per_plugin",
+            "images=50,audio=50",
+        ]
+    )
     url = tb.launch()
-    pinned = "?pinnedCards=%5B%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fd%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fkl%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fmel%22%7D%5D"
+    pinned = _build_pinned_query(log_path)
     print(f"TensorBoard running at: {url}{pinned}")
 
     while True:
@@ -47,7 +111,17 @@ def _start_tb():
     logging.getLogger("root").setLevel(logging.WARNING)
     logging.getLogger("tensorboard").setLevel(logging.WARNING)
     tb = program.TensorBoard()
-    tb.configure(argv=[None, "--logdir", log_path, "--path_prefix", "/tensorboard"])
+    tb.configure(
+        argv=[
+            None,
+            "--logdir",
+            log_path,
+            "--path_prefix",
+            "/tensorboard",
+            "--samples_per_plugin",
+            "images=50,audio=50",
+        ]
+    )
     try:
         _tb_url = tb.launch()
     except Exception as e:
@@ -56,7 +130,7 @@ def _start_tb():
         _tb_ready.set()
     if not _tb_url or _tb_url.startswith("Error"):
         return
-    pinned = "?pinnedCards=%5B%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fd%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fkl%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fmel%22%7D%5D"
+    pinned = _build_pinned_query(log_path)
     print(f"TensorBoard running at: {_tb_url}{pinned}")
     while True:
         import time
