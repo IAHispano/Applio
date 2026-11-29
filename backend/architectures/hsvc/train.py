@@ -728,16 +728,21 @@ def train_hsvc(
                     else:
                         ys_16k_all = w_16k_all = None
                         loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
-                    e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate)
+                    e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate)
                     with torch.no_grad():
-                        e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate)
+                        e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate)
+                    hf_tilt_s, hf_tilt_w = e_hf_s - e_mid_s, e_hf_w - e_mid_w
                     loss_swap_hf = (
-                        1.2 * F.relu((e_hf_s - e_mid_s) - (e_hf_w - e_mid_w) - 2.0).mean()
-                        + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
+                        1.0 * F.relu(hf_tilt_s - hf_tilt_w - 2.5).mean()
+                        + 0.6 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
+                        + 0.6 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
                     )
                     if use_unshifted:
-                        voiced_utt = (f0 > 50.0).float().mean(dim=1) > 0.15
-                        loss_swap_low = (F.relu((e_low_w - e_low_s) - 5.0) * voiced_utt.float()).sum() / voiced_utt.float().sum().clamp_min(1.0)
+                        f0_has_sub = ((f0 > 50.0) & (f0 < 165.0)).float().mean(dim=1) > 0.12
+                        f0_has_low = (f0 > 50.0).float().mean(dim=1) > 0.15
+                        loss_sub = (F.relu((e_sub_w - e_sub_s) - 7.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
+                        loss_low = (F.relu((e_low_w - e_low_s) - 5.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
+                        loss_swap_low = 2.0 * loss_sub + 1.0 * loss_low
                     else:
                         loss_swap_low = torch.tensor(0.0, device=device)
                     net_d.requires_grad_(False)
