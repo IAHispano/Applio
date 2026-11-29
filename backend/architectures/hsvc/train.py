@@ -717,32 +717,38 @@ def train_hsvc(
                     sc_logits_s, sc_emb_s = spk_critic(y_swap, active_mask, apply_specaug=True)
                     loss_swap_ce = F.cross_entropy(sc_logits_s, tgt_sid, label_smoothing=0.1)
                     loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
+                    loss_swap_rms_48k = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
                     if cv_resampler is not None:
                         ys_16k_all = cv_resampler(y_swap[:, 0].float())
                         with torch.no_grad():
                             w_16k_all = cv_resampler(wave[:, 0].float())
-                        loss_swap_rms = F.l1_loss(
+                        loss_swap_rms_16k = F.l1_loss(
                             compute_10ms_log_rms(ys_16k_all.unsqueeze(1), 160),
                             compute_10ms_log_rms(w_16k_all.unsqueeze(1), 160),
                         )
+                        loss_swap_rms = 2.0 * loss_swap_rms_48k + 1.5 * loss_swap_rms_16k
                     else:
                         ys_16k_all = w_16k_all = None
-                        loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
-                    e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate)
+                        loss_swap_rms = 2.0 * loss_swap_rms_48k
+                    e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
                     with torch.no_grad():
-                        e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate)
+                        e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
                     hf_tilt_s, hf_tilt_w = e_hf_s - e_mid_s, e_hf_w - e_mid_w
                     loss_swap_hf = (
-                        1.0 * F.relu(hf_tilt_s - hf_tilt_w - 2.5).mean()
-                        + 0.6 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
-                        + 0.6 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
+                        1.2 * F.relu(hf_tilt_s - hf_tilt_w - 2.0).mean()
+                        + 0.4 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
+                        + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
                     )
                     if use_unshifted:
-                        f0_has_sub = ((f0 > 50.0) & (f0 < 165.0)).float().mean(dim=1) > 0.12
-                        f0_has_low = (f0 > 50.0).float().mean(dim=1) > 0.15
-                        loss_sub = (F.relu((e_sub_w - e_sub_s) - 7.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
-                        loss_low = (F.relu((e_low_w - e_low_s) - 5.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
-                        loss_swap_low = 2.0 * loss_sub + 1.0 * loss_low
+                        voiced_mask = ((f0 > 50.0) & (energy_db > -45.0)).float()
+                        ev_sub_s, ev_low_s, _, _ = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                        with torch.no_grad():
+                            ev_sub_w, ev_low_w, _, _ = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                        f0_has_sub = ((f0 > 50.0) & (f0 < 165.0) & (energy_db > -45.0)).float().mean(dim=1) > 0.12
+                        f0_has_low = voiced_mask.mean(dim=1) > 0.15
+                        loss_sub = (F.relu((ev_sub_w - ev_sub_s) - 9.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
+                        loss_low = (F.relu((ev_low_w - ev_low_s) - 6.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
+                        loss_swap_low = 1.0 * loss_sub + 0.6 * loss_low
                     else:
                         loss_swap_low = torch.tensor(0.0, device=device)
                     net_d.requires_grad_(False)
@@ -752,12 +758,12 @@ def train_hsvc(
                     net_d.requires_grad_(True)
                     swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 3000.0)
                     swap_loss = (
-                        0.55 * loss_swap_ce
-                        + 2.4 * loss_swap_cos
-                        + 2.0 * loss_swap_rms
+                        0.70 * loss_swap_ce
+                        + 2.8 * loss_swap_cos
+                        + loss_swap_rms
                         + 1.5 * loss_swap_adv
                         + 1.5 * loss_swap_hf
-                        + 1.5 * loss_swap_low
+                        + 1.2 * loss_swap_low
                     )
                     if content_anchor is not None and ys_16k_all is not None:
                         n_ca = min(6, y_swap.shape[0])

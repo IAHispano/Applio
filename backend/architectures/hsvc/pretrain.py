@@ -299,22 +299,41 @@ def update_ema(ema_model: torch.nn.Module, model: torch.nn.Module, decay: float)
         ep.data.mul_(decay).add_(p.data, alpha=1.0 - decay)
 
 
-def compute_band_log_energy(wav_b1t: torch.Tensor, sr: int = 48000, n_fft: int = 2048, hop: int = 480):
-    """Differentiable per-utterance log-power (dB) in sub (60-150 Hz), low (150-320 Hz), mid (320-8000 Hz), and HF (8000-20000 Hz)."""
+def compute_band_log_energy(
+    wav_b1t: torch.Tensor,
+    sr: int = 48000,
+    n_fft: int = 2048,
+    hop: int = 480,
+    frame_mask_bt: Optional[torch.Tensor] = None,
+):
+    """Frame-masked per-utterance log-power (dB) in sub (60-150 Hz), low (150-320 Hz), mid (320-8000 Hz), and HF (8000-20000 Hz)."""
     x = wav_b1t[:, 0].float()
     win = torch.hann_window(n_fft, device=x.device, dtype=x.dtype)
     S = torch.stft(x, n_fft=n_fft, hop_length=hop, win_length=n_fft, window=win, return_complex=True)
     pwr = S.real.pow(2) + S.imag.pow(2)
+    T_s = pwr.shape[2]
+    if frame_mask_bt is not None:
+        m = F.interpolate(frame_mask_bt.float().unsqueeze(1), size=T_s, mode="nearest")[:, 0]
+        denom = m.sum(dim=1).clamp_min(1.0)
+    else:
+        m = None
+        denom = None
     freqs = torch.linspace(0.0, sr * 0.5, pwr.shape[1], device=x.device)
     m_sub = (freqs >= 60.0) & (freqs <= 150.0)
     m_low = (freqs > 150.0) & (freqs <= 320.0)
     m_mid = (freqs > 320.0) & (freqs <= min(8000.0, sr * 0.45))
     m_hf = (freqs > 8000.0) & (freqs <= min(20000.0, sr * 0.48))
     scale = 10.0 / float(np.log(10.0))
-    e_sub = torch.log(pwr[:, m_sub, :].mean(dim=(1, 2)) + 1e-10) * scale
-    e_low = torch.log(pwr[:, m_low, :].mean(dim=(1, 2)) + 1e-10) * scale
-    e_mid = torch.log(pwr[:, m_mid, :].mean(dim=(1, 2)) + 1e-10) * scale
-    e_hf = torch.log(pwr[:, m_hf, :].mean(dim=(1, 2)) + 1e-10) * scale if m_hf.any() else e_mid
+
+    def _band(bmask):
+        bp = pwr[:, bmask, :].mean(dim=1)
+        avg_p = ((bp * m).sum(dim=1) / denom) if m is not None else bp.mean(dim=1)
+        return torch.log(avg_p + 1e-10) * scale
+
+    e_sub = _band(m_sub)
+    e_low = _band(m_low)
+    e_mid = _band(m_mid)
+    e_hf = _band(m_hf) if m_hf.any() else e_mid
     return e_sub, e_low, e_mid, e_hf
 
 
@@ -623,35 +642,41 @@ def main(argv: Optional[List[str]] = None) -> None:
                 loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
                 last_swap_acc = (sc_logits_s.argmax(-1) == tgt_sid).float().mean().item()
 
-                # Speech-band (16 kHz) RMS matching prevents dumping energy into 8-20 kHz to cheat broadband RMS!
+                # Dual RMS matching: full-band 48k (preserves 0.98+ RMS & silence) + 16k speech-band (blocks HF cheat)
+                loss_swap_rms_48k = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
                 if cv_resampler is not None:
                     ys_16k_all = cv_resampler(y_swap[:, 0].float())
                     with torch.no_grad():
                         w_16k_all = cv_resampler(wave[:, 0].float())
-                    loss_swap_rms = F.l1_loss(
+                    loss_swap_rms_16k = F.l1_loss(
                         compute_10ms_log_rms(ys_16k_all.unsqueeze(1), 160),
                         compute_10ms_log_rms(w_16k_all.unsqueeze(1), 160),
                     )
+                    loss_swap_rms = 2.0 * loss_swap_rms_48k + 1.5 * loss_swap_rms_16k
                 else:
                     ys_16k_all = w_16k_all = None
-                    loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
+                    loss_swap_rms = 2.0 * loss_swap_rms_48k
 
-                # Two-sided 8-20 kHz band + separate 60-150 Hz sub-fundamental & 150-320 Hz preservation
-                e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate)
+                # Strictly active/voiced-masked band energy (never touches quiet/unvoiced pauses!)
+                e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
                 with torch.no_grad():
-                    e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate)
+                    e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
                 hf_tilt_s, hf_tilt_w = e_hf_s - e_mid_s, e_hf_w - e_mid_w
                 loss_swap_hf = (
-                    1.0 * F.relu(hf_tilt_s - hf_tilt_w - 2.5).mean()
-                    + 0.6 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
-                    + 0.6 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
+                    1.2 * F.relu(hf_tilt_s - hf_tilt_w - 2.0).mean()
+                    + 0.4 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
+                    + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
                 )
                 if use_unshifted:
-                    f0_has_sub = ((f0 > 50.0) & (f0 < 165.0)).float().mean(dim=1) > 0.12
-                    f0_has_low = (f0 > 50.0).float().mean(dim=1) > 0.15
-                    loss_sub = (F.relu((e_sub_w - e_sub_s) - 7.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
-                    loss_low = (F.relu((e_low_w - e_low_s) - 5.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
-                    loss_swap_low = 2.0 * loss_sub + 1.0 * loss_low
+                    voiced_mask = ((f0 > 50.0) & (energy_db > -45.0)).float()
+                    ev_sub_s, ev_low_s, _, _ = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                    with torch.no_grad():
+                        ev_sub_w, ev_low_w, _, _ = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                    f0_has_sub = ((f0 > 50.0) & (f0 < 165.0) & (energy_db > -45.0)).float().mean(dim=1) > 0.12
+                    f0_has_low = voiced_mask.mean(dim=1) > 0.15
+                    loss_sub = (F.relu((ev_sub_w - ev_sub_s) - 9.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
+                    loss_low = (F.relu((ev_low_w - ev_low_s) - 6.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
+                    loss_swap_low = 1.0 * loss_sub + 0.6 * loss_low
                 else:
                     loss_swap_low = torch.tensor(0.0, device=device)
 
@@ -662,12 +687,12 @@ def main(argv: Optional[List[str]] = None) -> None:
                 net_d.requires_grad_(True)
                 swap_ramp = min(1.0, (step - swap_start) / 3000.0)
                 swap_loss = (
-                    0.55 * loss_swap_ce
-                    + 2.4 * loss_swap_cos
-                    + 2.0 * loss_swap_rms
+                    0.70 * loss_swap_ce
+                    + 2.8 * loss_swap_cos
+                    + loss_swap_rms
                     + 1.5 * loss_swap_adv
                     + 1.5 * loss_swap_hf
-                    + 1.5 * loss_swap_low
+                    + 1.2 * loss_swap_low
                 )
                 if content_anchor is not None and ys_16k_all is not None:
                     n_ca = min(6, y_swap.shape[0])
