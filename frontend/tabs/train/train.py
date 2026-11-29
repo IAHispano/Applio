@@ -449,9 +449,9 @@ def train_tab():
                     filterable=False,
                     label=i18n("Vocoder"),
                     info=i18n(
-                        "Choose the vocoder for audio synthesis:\n- **HiFi-GAN**: Default RVC option, compatible with all clients.\n- **RefineGAN**: Higher fidelity RVC vocoder, Applio-only.\n- **HSVC**: Automatically selected when Architecture is set to HSVC."
+                        "Choose the vocoder for audio synthesis:\n- **HiFi-GAN**: Default RVC option, compatible with all clients.\n- **RefineGAN**: Higher fidelity RVC vocoder, Applio-only."
                     ),
-                    choices=["HiFi-GAN", "RefineGAN", "HSVC"],
+                    choices=["HiFi-GAN", "RefineGAN"],
                     value="HiFi-GAN",
                     interactive=True,
                     visible=True,
@@ -1007,8 +1007,8 @@ def train_tab():
                         "value": "48000",
                         "__type__": "update",
                     }, {
-                        "choices": ["HSVC"],
                         "value": "HSVC",
+                        "visible": False,
                         "interactive": False,
                         "__type__": "update",
                     }
@@ -1020,6 +1020,7 @@ def train_tab():
                     }, {
                         "choices": ["HiFi-GAN", "RefineGAN"],
                         "value": "HiFi-GAN",
+                        "visible": True,
                         "interactive": True,
                         "__type__": "update",
                     }
