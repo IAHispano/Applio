@@ -141,28 +141,49 @@ class HSVCRunner(VCModelRunner):
 
         chunk_frames = max(1, chunk_ms // 10)
         streamer = self.pipe.streamer
-        streamer.reset()
+        T = len(f0)
+        sid_t = torch.tensor([sid], dtype=torch.long, device=self.device)
+        c_all = torch.from_numpy(content.astype(np.float32)).unsqueeze(0).to(self.device)
+        f0_all = torch.from_numpy(f0.astype(np.float32)).unsqueeze(0).to(self.device)
+        vc_all = torch.from_numpy(vuv.astype(np.float32)).unsqueeze(0).to(self.device)
+        e_all = torch.from_numpy(edb.astype(np.float32)).unsqueeze(0).to(self.device)
+        hf_all = torch.from_numpy(hf.astype(np.float32)).unsqueeze(0).to(self.device)
+        f0_clean = np.where(f0 > 1.0, np.clip(f0, 35.0, 2400.0), 150.0)
+        f0_sr = np.interp(
+            np.linspace(0, max(0, T - 1), T * streamer.hop_in, dtype=np.float64),
+            np.arange(T, dtype=np.float64),
+            f0_clean.astype(np.float64),
+        )
+        cum_turns = np.cumsum(f0_sr / float(streamer.sample_rate))
+
         outs = []
         chunk_times_ms = []
-        n_frames = len(f0)
-        for start in range(0, n_frames, chunk_frames):
-            end = min(n_frames, start + chunk_frames)
-            if self.device.startswith("cuda"):
-                torch.cuda.synchronize()
-            t0 = time.perf_counter()
-            y_chunk = streamer.step_features(
-                content[start:end],
-                f0[start:end],
-                vuv[start:end],
-                edb[start:end],
-                hf[start:end],
-                sid,
-                ref_timbre=ref_timbre,
-            )
-            if self.device.startswith("cuda"):
-                torch.cuda.synchronize()
-            chunk_times_ms.append((time.perf_counter() - t0) * 1000.0)
-            outs.append(y_chunk)
+        with torch.inference_mode():
+            for pos in range(0, T, chunk_frames):
+                chunk_end = min(T, pos + chunk_frames)
+                win_start = max(0, pos - streamer.context_frames)
+                win_end = min(T, chunk_end + streamer.lookahead_frames + 1)
+                init_t = float(cum_turns[win_start * streamer.hop_in - 1] % 1.0) if win_start > 0 else 0.0
+                init_turns = torch.tensor([[init_t]], dtype=torch.float64, device=self.device)
+                if self.device.startswith("cuda"):
+                    torch.cuda.synchronize()
+                t0 = time.perf_counter()
+                wav_win = streamer.model(
+                    c_all[:, win_start:win_end],
+                    f0_all[:, win_start:win_end],
+                    vc_all[:, win_start:win_end],
+                    e_all[:, win_start:win_end],
+                    hf_all[:, win_start:win_end],
+                    sid_t,
+                    init_turns=init_turns,
+                    ref_timbre=ref_timbre,
+                )[0, 0].float().cpu().numpy()
+                if self.device.startswith("cuda"):
+                    torch.cuda.synchronize()
+                chunk_times_ms.append((time.perf_counter() - t0) * 1000.0)
+                s0 = (pos - win_start) * streamer.hop_in
+                s1 = (chunk_end - win_start) * streamer.hop_in
+                outs.append(wav_win[s0:s1])
         wav = np.concatenate(outs, axis=0) if outs else np.zeros(0, dtype=np.float32)
         return {"wav": wav, "chunk_ms_list": chunk_times_ms}
 

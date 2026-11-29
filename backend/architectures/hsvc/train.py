@@ -702,32 +702,64 @@ def train_hsvc(
                 optim_g.zero_grad(set_to_none=True); loss_g1.backward()
 
                 if use_swap and step >= tcfg["swap_start_steps"] and (step % tcfg.get("swap_every", 2) == 0):
+                    from backend.architectures.hsvc.pretrain import compute_band_log_energy
+
                     rand_idx = torch.randint(0, len(valid_sids_t), (sid.shape[0],), device=device)
                     tgt_sid = valid_sids_t[rand_idx]
                     tgt_sid = torch.where(tgt_sid == sid, valid_sids_t[(rand_idx + 1) % len(valid_sids_t)], tgt_sid)
-                    ratio = (spk_med_f0[tgt_sid] / spk_med_f0[sid].clamp_min(60.0)).clamp(0.65, 1.55)
+                    use_unshifted = ((step // max(1, int(tcfg.get("swap_every", 2)))) % 2 == 0)
+                    if use_unshifted:
+                        ratio = torch.ones_like(sid, dtype=torch.float32)
+                    else:
+                        ratio = (spk_med_f0[tgt_sid] / spk_med_f0[sid].clamp_min(60.0)).clamp(0.65, 1.55)
                     with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         y_swap = net_g(content_g, f0 * ratio.unsqueeze(1), vuv_conf, energy_db, hf_energy_db, tgt_sid)
                     sc_logits_s, sc_emb_s = spk_critic(y_swap, active_mask, apply_specaug=True)
                     loss_swap_ce = F.cross_entropy(sc_logits_s, tgt_sid, label_smoothing=0.1)
                     loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
-                    loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
+                    if cv_resampler is not None:
+                        ys_16k_all = cv_resampler(y_swap[:, 0].float())
+                        with torch.no_grad():
+                            w_16k_all = cv_resampler(wave[:, 0].float())
+                        loss_swap_rms = F.l1_loss(
+                            compute_10ms_log_rms(ys_16k_all.unsqueeze(1), 160),
+                            compute_10ms_log_rms(w_16k_all.unsqueeze(1), 160),
+                        )
+                    else:
+                        ys_16k_all = w_16k_all = None
+                        loss_swap_rms = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
+                    e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate)
+                    with torch.no_grad():
+                        e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate)
+                    loss_swap_hf = (
+                        1.2 * F.relu((e_hf_s - e_mid_s) - (e_hf_w - e_mid_w) - 2.0).mean()
+                        + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
+                    )
+                    if use_unshifted:
+                        voiced_utt = (f0 > 50.0).float().mean(dim=1) > 0.15
+                        loss_swap_low = (F.relu((e_low_w - e_low_s) - 5.0) * voiced_utt.float()).sum() / voiced_utt.float().sum().clamp_min(1.0)
+                    else:
+                        loss_swap_low = torch.tensor(0.0, device=device)
                     net_d.requires_grad_(False)
                     with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
                         _, y_d_s, _, _ = net_d(wave_d, y_swap[..., d_start : d_start + disc_samples])
                     loss_swap_adv = generator_loss(y_d_s)[0]
                     net_d.requires_grad_(True)
                     swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 3000.0)
-                    swap_loss = 0.90 * loss_swap_ce + 4.0 * loss_swap_cos + 2.0 * loss_swap_rms + 0.5 * loss_swap_adv
-                    if content_anchor is not None:
+                    swap_loss = (
+                        0.55 * loss_swap_ce
+                        + 2.4 * loss_swap_cos
+                        + 2.0 * loss_swap_rms
+                        + 1.5 * loss_swap_adv
+                        + 1.5 * loss_swap_hf
+                        + 1.5 * loss_swap_low
+                    )
+                    if content_anchor is not None and ys_16k_all is not None:
                         n_ca = min(6, y_swap.shape[0])
-                        ys_16k = cv_resampler(y_swap[:n_ca, 0].float())
-                        with torch.no_grad():
-                            w_16k = cv_resampler(wave[:n_ca, 0].float())
                         with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                            cv_swap = content_anchor(ys_16k)["last_hidden_state"]
+                            cv_swap = content_anchor(ys_16k_all[:n_ca])["last_hidden_state"]
                             with torch.no_grad():
-                                cv_ref = content_anchor(w_16k)["last_hidden_state"]
+                                cv_ref = content_anchor(w_16k_all[:n_ca])["last_hidden_state"]
                         m_cv = F.interpolate(active_mask[:n_ca].unsqueeze(1), size=cv_swap.shape[1], mode="nearest")[:, 0]
                         cos_c = F.cosine_similarity(cv_swap.float(), cv_ref.float(), dim=-1)
                         loss_swap_content = (F.relu(ca_hinge - cos_c) * m_cv).sum() / m_cv.sum().clamp_min(1.0)
