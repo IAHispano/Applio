@@ -141,10 +141,11 @@ def build_workspace(builders, translate=lambda text: text):
     entries = [item for _, items in SECTIONS for item in items]
     with gr.Row(elem_id="applio-shell", equal_height=False):
         with gr.Column(scale=0, min_width=220, elem_id="applio-sidebar"):
+            assets_dir = _ROOT.parents[1] / "assets"
             version = json.loads(
-                (_ROOT.parent / "config_template.json").read_text(encoding="utf-8")
+                (assets_dir / "config_template.json").read_text(encoding="utf-8")
             )["version"]
-            mark = (_ROOT.parent / "applio-logo.svg").read_text(encoding="utf-8")
+            mark = (assets_dir / "applio-logo.svg").read_text(encoding="utf-8")
             mark = mark.replace("#EAEAEA", "currentColor").replace(
                 "<svg ", '<svg aria-hidden="true" ', 1
             )
