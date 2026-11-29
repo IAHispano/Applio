@@ -237,3 +237,38 @@ if __name__ == "__main__":
     test_multi_sample_rate_adaptation()
     test_oneshot_reference_encoder()
     print("ALL HSVC VERIFICATION TESTS PASSED!")
+
+
+def test_streamed_harmonics_follow_full_pitch_contour():
+    """Isolate harmonic synthesis so bounded neural context and noise cannot mask phase errors."""
+    from types import SimpleNamespace
+
+    from backend.architectures.hsvc.source import BandlimitedSourceGenerator
+
+    class HarmonicOnly(torch.nn.Module):
+        def __init__(self, sr):
+            super().__init__()
+            self.config = SimpleNamespace(hop_in=sr // 100, sample_rate=sr)
+            self.source = BandlimitedSourceGenerator(sample_rate=sr, hop_in=self.config.hop_in)
+
+        def forward(self, content, f0, vuv, energy, hf_energy, sid,
+                    init_turns=None, noise_scale=1.0, ref_timbre=None, source_f0_sr=None):
+            harmonic, _, _ = self.source(
+                f0, vuv, torch.ones_like(vuv), init_turns=init_turns, source_f0_sr=source_f0_sr
+            )
+            return harmonic[:, :1]
+
+    frames = 51
+    f0 = np.linspace(130, 410, frames, dtype=np.float32)
+    f0[[7, 12, 13, 26, 40]] = 0
+    vuv = (f0 > 0).astype(np.float32)
+    content = np.zeros((frames, 1), dtype=np.float32)
+    for sr in (32000, 44100, 48000):
+        model = HarmonicOnly(sr)
+        with torch.no_grad():
+            expected = model(None, torch.from_numpy(f0)[None], torch.from_numpy(vuv)[None],
+                             None, None, None)[0, 0].clamp(-1, 1).numpy()
+        streamer = HSVCStreamer(model, context_frames=4, lookahead_frames=2, device="cpu")
+        actual = streamer.stream_full_features(content, f0, vuv, vuv, vuv, sid=0, chunk_frames=8)
+        rms_error = np.sqrt(np.mean((actual - expected) ** 2))
+        assert rms_error < 1e-4, (sr, rms_error)
