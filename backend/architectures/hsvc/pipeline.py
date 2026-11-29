@@ -237,7 +237,9 @@ class HSVCPipeline:
         if pitch_shift != 0.0:
             f0 = np.where(f0 > 1.0, f0 * (2.0 ** (pitch_shift / 12.0)), 0.0)
 
-        if streaming:
+        # Auto-chunk long waveforms (>20s) via phase-continuous 10s OLA chunks to prevent GPU OOM on full songs
+        if streaming or len(f0) > 2000:
+            eff_chunk = chunk_frames if streaming else 1000
             return self.streamer.stream_full_features(
                 content,
                 f0,
@@ -245,7 +247,7 @@ class HSVCPipeline:
                 energy_db,
                 hf_energy_db,
                 sid,
-                chunk_frames=chunk_frames,
+                chunk_frames=eff_chunk,
                 noise_scale=noise_scale,
                 ref_timbre=ref_timbre,
             )
