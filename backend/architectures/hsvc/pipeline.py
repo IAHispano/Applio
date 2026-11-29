@@ -66,6 +66,65 @@ def compute_energy_100hz_torch(
     return energy_db, hf_energy_db
 
 
+@torch.no_grad()
+def clean_hsvc_controls(
+    f0_100hz: torch.Tensor,
+    vuv_conf: torch.Tensor,
+    energy_db: torch.Tensor,
+    hf_energy_db: torch.Tensor,
+    min_voiced_frames: int = 3,
+    calibrate_quiet: bool = True,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Clean 100 Hz HSVC control curves to eliminate noise-floor F0 thumps, clicks, and gate chatter.
+
+    1. Gently lifts severely quiet recordings (p98 in [-68, -26] dBFS with >12 dB vocal dynamic range)
+       so active speech/singing clears HSVC's -64 dBFS silence gate without boosting flat static noise.
+    2. Suppresses spurious F0/VUV detections on background room tone, mic rumble, and faint stem bleed
+       (below ``clamp(p98 - 34 dB, -58, -42)`` dBFS, or low-confidence RMVPE salience near the floor).
+    3. Removes isolated 1..2 frame (<= 20 ms) voiced F0 blips that otherwise fire short glottal thumps.
+
+    Returns:
+        Tuple[f0, vuv_conf, energy_db, hf_energy_db, voice_floor_db]
+    """
+    f0 = f0_100hz.float().clone()
+    vuv = vuv_conf.float().clamp(0.0, 1.0).clone()
+    e_db = energy_db.float().clone()
+    hf_db = hf_energy_db.float().clone()
+    T = f0.shape[-1]
+
+    if calibrate_quiet and T >= 16:
+        p98 = torch.quantile(e_db, 0.98, dim=-1, keepdim=True)
+        p10 = torch.quantile(e_db, 0.10, dim=-1, keepdim=True)
+        quiet_voice = (p98 < -26.0) & (p98 > -68.0) & ((p98 - p10) > 12.0)
+        gain_db = torch.where(quiet_voice, (-18.0 - p98).clamp(0.0, 42.0), torch.zeros_like(p98))
+        e_db = e_db + gain_db
+        hf_db = hf_db + gain_db
+
+    if T >= 8:
+        active_peak = torch.quantile(e_db, 0.98, dim=-1, keepdim=True)
+    else:
+        active_peak = e_db.amax(dim=-1, keepdim=True)
+    voice_floor_db = (active_peak - 34.0).clamp(min=-58.0, max=-42.0)
+
+    # Gate out spurious F0 hallucinations in background room noise / faint bleed
+    low_e = e_db < voice_floor_db
+    weak_near_floor = (e_db < (voice_floor_db + 8.0)) & (vuv < 0.20)
+    suppress = low_e | weak_near_floor
+    f0 = torch.where(suppress, torch.zeros_like(f0), f0)
+    vuv = torch.where(suppress, torch.zeros_like(vuv), vuv)
+
+    # Morphological opening: remove isolated <= (min_voiced_frames - 1) frame voiced F0 blips
+    k = int(min_voiced_frames)
+    if k >= 2 and T >= k:
+        voiced = (f0 > 1.0).float().unsqueeze(1)
+        runs = (F.avg_pool1d(voiced, kernel_size=k, stride=1) > (1.0 - 1e-4)).float()
+        keep = F.max_pool1d(F.pad(runs, (k - 1, k - 1)), kernel_size=k, stride=1).squeeze(1) > 0.5
+        f0 = torch.where(keep, f0, torch.zeros_like(f0))
+        vuv = torch.where(keep, vuv, torch.zeros_like(vuv))
+
+    return f0, vuv, e_db, hf_db, voice_floor_db
+
+
 class HSVCPipeline:
     """Complete 48 kHz voice conversion pipeline for HSVC (Harmonic-Spectral Voice Conversion)."""
 
@@ -186,14 +245,29 @@ class HSVCPipeline:
         f0 = _fit(f0)
         vuv_conf = _fit(vuv_conf)
 
-        c50 = self.contentvec(audio_t)["last_hidden_state"][0].float().cpu().numpy()
+        c50_raw = self.contentvec(audio_t)["last_hidden_state"][0].float().cpu().numpy()
+        c50 = c50_raw
         if index_rate > 0.0 and self.faiss_index is not None:
-            c50 = self._apply_index_retrieval(c50, index_rate=index_rate)
+            c50 = self._apply_index_retrieval(c50_raw, index_rate=index_rate)
         c50_t = torch.from_numpy(c50).T.unsqueeze(0)
         content = F.interpolate(c50_t, size=n_frames, mode="linear", align_corners=False)[0].T.numpy()
 
         wav_48k_t = torch.from_numpy(wav_48k).to(self.device).unsqueeze(0)
         e_t, hf_t = compute_energy_100hz_torch(wav_48k_t, self.sr, n_frames)
+        f0_t = torch.from_numpy(f0).to(self.device).unsqueeze(0)
+        vuv_t = torch.from_numpy(vuv_conf).to(self.device).unsqueeze(0)
+        f0_t, vuv_t, e_t, hf_t, voice_floor_db = clean_hsvc_controls(f0_t, vuv_t, e_t, hf_t)
+
+        # Protect low-energy unvoiced frames (room noise / pauses) from FAISS consonant hallucinations
+        if index_rate > 0.0 and self.faiss_index is not None:
+            c50_raw_t = torch.from_numpy(c50_raw).T.unsqueeze(0)
+            content_raw = F.interpolate(c50_raw_t, size=n_frames, mode="linear", align_corners=False)[0].T.numpy()
+            unv_keep = torch.sigmoid((e_t - (voice_floor_db + 6.0)) / 3.0)
+            keep_mask = torch.where(f0_t > 1.0, torch.ones_like(unv_keep), unv_keep)[0].cpu().numpy()[:, None]
+            content = (content * keep_mask + content_raw * (1.0 - keep_mask)).astype(np.float32)
+
+        f0 = f0_t[0].cpu().numpy()
+        vuv_conf = vuv_t[0].cpu().numpy()
         energy_db = e_t[0].cpu().numpy()
         hf_energy_db = hf_t[0].cpu().numpy()
 

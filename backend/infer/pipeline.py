@@ -159,6 +159,8 @@ class Autotune:
         """
         autotuned_f0 = np.zeros_like(f0)
         for i, freq in enumerate(f0):
+            if freq <= 0:
+                continue
             closest_note = min(self.note_dict, key=lambda x: abs(x - freq))
             autotuned_f0[i] = freq + (closest_note - freq) * f0_autotune_strength
         return autotuned_f0
@@ -199,6 +201,7 @@ class Pipeline:
         self.device = config.device
         self.autotune = Autotune()
         self.f0_models = {}
+        self._last_vuv_conf = None
 
     def get_f0(
         self,
@@ -235,6 +238,7 @@ class Pipeline:
         scale = np.quantile(np.abs(x), 0.999)
         if scale > 0:
             x /= scale
+        self._last_vuv_conf = None
         if f0_method == "crepe":
             model = CREPE(
                 device=pitch_device, sample_rate=self.sample_rate, hop_size=self.window
@@ -249,6 +253,7 @@ class Pipeline:
                     hop_size=self.window,
                 )
             f0 = self.f0_models["rmvpe"].get_f0(x, filter_radius=0.03)
+            self._last_vuv_conf = getattr(self.f0_models["rmvpe"], "last_vuv_conf", None)
         elif f0_method == "fcpe":
             if "fcpe" not in self.f0_models:
                 self.f0_models["fcpe"] = FCPE(
@@ -330,6 +335,7 @@ class Pipeline:
         index_rate,
         version,
         protect,
+        vuv_conf_in=None,
     ):
         """
         Performs voice conversion on a given audio segment.
@@ -346,6 +352,7 @@ class Pipeline:
             index_rate: Blending rate for speaker embedding retrieval.
             version: Model version (Keep to support old models).
             protect: Protection level for preserving the original pitch.
+            vuv_conf_in: Optional continuous 100 Hz voicing confidence tensor for HSVC.
         """
         with torch.no_grad():
             pitch_guidance = pitch != None and pitchf != None
@@ -367,24 +374,27 @@ class Pipeline:
                 feats = self._retrieve_speaker_embeddings(
                     feats, index, big_npy, index_rate
                 )
-            # feature upsampling (HSVC uses linear interpolation to avoid 20ms staircase artifacts)
+            # feature upsampling (HSVC uses linear interpolation to exact frame count to avoid 20ms staircase & chunk-seam truncation)
             from backend.architectures.hsvc import HSVCGenerator
 
             is_hsvc = isinstance(net_g, HSVCGenerator)
             if is_hsvc:
+                p_len = audio0.shape[0] // self.window
+                if pitch_guidance:
+                    p_len = min(p_len, pitchf.shape[1])
                 feats = F.interpolate(
-                    feats.permute(0, 2, 1), scale_factor=2, mode="linear", align_corners=False
+                    feats.permute(0, 2, 1), size=p_len, mode="linear", align_corners=False
                 ).permute(0, 2, 1)
             else:
                 feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(
                     0, 2, 1
                 )
-            # adjust the length if the audio is short
-            p_len = min(audio0.shape[0] // self.window, feats.shape[1])
+                # adjust the length if the audio is short
+                p_len = min(audio0.shape[0] // self.window, feats.shape[1])
             if pitch_guidance:
                 if is_hsvc:
                     feats0 = F.interpolate(
-                        feats0.permute(0, 2, 1), scale_factor=2, mode="linear", align_corners=False
+                        feats0.permute(0, 2, 1), size=p_len, mode="linear", align_corners=False
                     ).permute(0, 2, 1)
                 else:
                     feats0 = F.interpolate(feats0.permute(0, 2, 1), scale_factor=2).permute(
@@ -403,12 +413,31 @@ class Pipeline:
             else:
                 pitch, pitchf = None, None
             if is_hsvc:
-                from backend.architectures.hsvc.pipeline import compute_energy_100hz_torch
+                from backend.architectures.hsvc.pipeline import (
+                    clean_hsvc_controls,
+                    compute_energy_100hz_torch,
+                )
 
                 wav_16k_t = torch.from_numpy(audio0).float().to(self.device).unsqueeze(0)
                 energy_db, hf_energy_db = compute_energy_100hz_torch(wav_16k_t, self.sample_rate, p_len)
                 f0_in = pitchf[:, :p_len] if pitchf is not None else torch.zeros((1, p_len), device=self.device)
-                vuv_conf = (f0_in > 1.0).float()
+                if vuv_conf_in is not None:
+                    vuv_conf = vuv_conf_in[:, :p_len].float()
+                    if vuv_conf.shape[1] < p_len:
+                        vuv_conf = F.pad(vuv_conf, (0, p_len - vuv_conf.shape[1]), mode="replicate")
+                else:
+                    vuv_conf = (f0_in > 1.0).float()
+
+                f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
+                    f0_in, vuv_conf, energy_db, hf_energy_db
+                )
+
+                # Protect low-energy unvoiced pauses/noise from FAISS consonant hallucinations
+                if index and feats0 is not None:
+                    unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
+                    keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
+                    feats = (feats * keep_mask + feats0 * (1.0 - keep_mask)).to(feats0.dtype)
+
                 audio1 = (
                     net_g(feats[:, :p_len].float(), f0_in.float(), vuv_conf, energy_db, hf_energy_db, sid)[0, 0]
                     .clamp(-1.0, 1.0)
@@ -431,7 +460,7 @@ class Pipeline:
     def _retrieve_speaker_embeddings(self, feats, index, big_npy, index_rate):
         npy = feats[0].cpu().numpy()
         score, ix = index.search(npy, k=8)
-        weight = np.square(1 / score)
+        weight = np.square(1.0 / np.maximum(score, 1e-6))
         weight /= weight.sum(axis=1, keepdims=True)
         npy = np.sum(big_npy[ix] * np.expand_dims(weight, axis=2), axis=1)
         # FAISS scores/index data can promote this array to float64. Metal
@@ -515,6 +544,7 @@ class Pipeline:
         audio_pad = np.pad(audio, (self.t_pad, self.t_pad), mode="reflect")
         p_len = audio_pad.shape[0] // self.window
         sid = torch.tensor(sid, device=self.device).unsqueeze(0).long()
+        vuv_conf_full = None
         if pitch_guidance:
             pitch, pitchf = self.get_f0(
                 audio_pad,
@@ -532,74 +562,103 @@ class Pipeline:
             pitchf = torch.tensor(
                 pitchf, dtype=torch.float32, device=self.device
             ).unsqueeze(0)
+            if self._last_vuv_conf is not None:
+                vuv_arr = np.asarray(self._last_vuv_conf, dtype=np.float32)[:p_len]
+                if len(vuv_arr) < p_len:
+                    vuv_arr = np.pad(vuv_arr, (0, p_len - len(vuv_arr)), mode="edge")
+                vuv_conf_full = torch.tensor(
+                    vuv_arr, dtype=torch.float32, device=self.device
+                ).unsqueeze(0)
+        from backend.architectures.hsvc import HSVCGenerator
+
+        is_hsvc = isinstance(net_g, HSVCGenerator)
+        xfade = min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr)) if (is_hsvc and len(opt_ts) > 0) else 0
         for t in opt_ts:
             t = t // self.window * self.window
             if pitch_guidance:
-                audio_opt.append(
-                    self.voice_conversion(
-                        model,
-                        net_g,
-                        sid,
-                        audio_pad[s : t + self.t_pad2 + self.window],
-                        pitch[:, s // self.window : (t + self.t_pad2) // self.window],
-                        pitchf[:, s // self.window : (t + self.t_pad2) // self.window],
-                        index,
-                        big_npy,
-                        index_rate,
-                        version,
-                        protect,
-                    )[self.t_pad_tgt : -self.t_pad_tgt]
+                chunk_wav = self.voice_conversion(
+                    model,
+                    net_g,
+                    sid,
+                    audio_pad[s : t + self.t_pad2 + self.window],
+                    pitch[:, s // self.window : (t + self.t_pad2) // self.window],
+                    pitchf[:, s // self.window : (t + self.t_pad2) // self.window],
+                    index,
+                    big_npy,
+                    index_rate,
+                    version,
+                    protect,
+                    vuv_conf_in=(
+                        vuv_conf_full[:, s // self.window : (t + self.t_pad2) // self.window]
+                        if vuv_conf_full is not None
+                        else None
+                    ),
                 )
             else:
-                audio_opt.append(
-                    self.voice_conversion(
-                        model,
-                        net_g,
-                        sid,
-                        audio_pad[s : t + self.t_pad2 + self.window],
-                        None,
-                        None,
-                        index,
-                        big_npy,
-                        index_rate,
-                        version,
-                        protect,
-                    )[self.t_pad_tgt : -self.t_pad_tgt]
+                chunk_wav = self.voice_conversion(
+                    model,
+                    net_g,
+                    sid,
+                    audio_pad[s : t + self.t_pad2 + self.window],
+                    None,
+                    None,
+                    index,
+                    big_npy,
+                    index_rate,
+                    version,
+                    protect,
                 )
+            end_trim = self.t_pad_tgt - xfade
+            audio_opt.append(chunk_wav[self.t_pad_tgt : len(chunk_wav) - end_trim])
             s = t
         if pitch_guidance:
-            audio_opt.append(
-                self.voice_conversion(
-                    model,
-                    net_g,
-                    sid,
-                    audio_pad[t:],
-                    pitch[:, t // self.window :] if t is not None else pitch,
-                    pitchf[:, t // self.window :] if t is not None else pitchf,
-                    index,
-                    big_npy,
-                    index_rate,
-                    version,
-                    protect,
-                )[self.t_pad_tgt : -self.t_pad_tgt]
+            tail_wav = self.voice_conversion(
+                model,
+                net_g,
+                sid,
+                audio_pad[t:],
+                pitch[:, t // self.window :] if t is not None else pitch,
+                pitchf[:, t // self.window :] if t is not None else pitchf,
+                index,
+                big_npy,
+                index_rate,
+                version,
+                protect,
+                vuv_conf_in=(
+                    (vuv_conf_full[:, t // self.window :] if t is not None else vuv_conf_full)
+                    if vuv_conf_full is not None
+                    else None
+                ),
             )
         else:
-            audio_opt.append(
-                self.voice_conversion(
-                    model,
-                    net_g,
-                    sid,
-                    audio_pad[t:],
-                    None,
-                    None,
-                    index,
-                    big_npy,
-                    index_rate,
-                    version,
-                    protect,
-                )[self.t_pad_tgt : -self.t_pad_tgt]
+            tail_wav = self.voice_conversion(
+                model,
+                net_g,
+                sid,
+                audio_pad[t:],
+                None,
+                None,
+                index,
+                big_npy,
+                index_rate,
+                version,
+                protect,
             )
-        audio_opt = np.concatenate(audio_opt)
+        audio_opt.append(tail_wav[self.t_pad_tgt : -self.t_pad_tgt])
+        if xfade > 0 and len(audio_opt) > 1:
+            w = 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, xfade, dtype=np.float32)))
+            merged = audio_opt[0].copy()
+            for seg in audio_opt[1:]:
+                n_ov = min(xfade, len(merged), len(seg))
+                if n_ov > 0:
+                    w_ov = w[:n_ov] if n_ov == xfade else 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, n_ov, dtype=np.float32)))
+                    merged[-n_ov:] = merged[-n_ov:] * (1.0 - w_ov) + seg[:n_ov] * w_ov
+                    merged = np.concatenate([merged, seg[n_ov:]])
+                else:
+                    merged = np.concatenate([merged, seg])
+            audio_opt = merged
+        else:
+            audio_opt = np.concatenate(audio_opt)
         if volume_envelope != 1:
             audio_opt = AudioProcessor.change_rms(
                 audio, self.sample_rate, audio_opt, self.tgt_sr, volume_envelope

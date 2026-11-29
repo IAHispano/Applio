@@ -531,14 +531,47 @@ class RMVPE0Predictor:
         """Extract bounded windows before allocating spectrograms or GPU tensors."""
         return extract_pitch(audio, lambda window: self._infer_window(window, thred))
 
+    def infer_from_audio_with_vuv(self, audio, thred=0.03):
+        """Extract both F0 (Hz) and per-frame continuous RMVPE voicing salience in [0, 1]."""
+        hop_size = 160
+        sample_rate = 16000
+        chunk_frames = max(1, int(10 * sample_rate) // hop_size)
+        if len(audio) <= chunk_frames * hop_size:
+            return self._infer_window(audio, thred, return_vuv=True)
+
+        context = max(1, sample_rate // hop_size)
+        frame_count = len(audio) // hop_size + 1
+        f0_out = np.empty(frame_count, dtype=np.float32)
+        vuv_out = np.empty(frame_count, dtype=np.float32)
+        for start in range(0, frame_count - 1, chunk_frames):
+            end = min(start + chunk_frames, frame_count - 1)
+            if end == frame_count - 1:
+                end = frame_count
+            left = max(0, start - context)
+            right = min(len(audio), (end + context) * hop_size)
+            f0_w, vuv_w = self._infer_window(
+                audio[left * hop_size : right], thred, return_vuv=True
+            )
+            f0_w = np.asarray(f0_w).reshape(-1)
+            vuv_w = np.asarray(vuv_w).reshape(-1)
+            offset = start - left
+            if len(f0_w) < offset + end - start:
+                raise ValueError(
+                    "Pitch extractor returned fewer frames than its audio window"
+                )
+            f0_out[start:end] = f0_w[offset : offset + end - start]
+            vuv_out[start:end] = vuv_w[offset : offset + end - start]
+        return f0_out, vuv_out
+
     @torch.inference_mode()
-    def _infer_window(self, audio, thred=0.03):
+    def _infer_window(self, audio, thred=0.03, return_vuv=False):
         """
         Infers F0 from audio.
 
         Args:
             audio (np.ndarray): Audio signal.
             thred (float, optional): Threshold for salience. Defaults to 0.03.
+            return_vuv (bool, optional): Also return continuous per-frame max salience in [0, 1].
         """
         try:
             audio_t = torch.from_numpy(audio).float().to(self.device).unsqueeze(0)
@@ -547,6 +580,9 @@ class RMVPE0Predictor:
             hidden = self.mel2hidden(mel)
             hidden = hidden.squeeze(0).cpu().numpy()
             f0 = self.decode(hidden, thred=thred)
+            if return_vuv:
+                vuv = np.max(hidden, axis=1).astype(np.float32)
+                return f0, vuv
             return f0
         except Exception as e:
             if str(self.device).startswith("cuda") and any(
@@ -565,6 +601,9 @@ class RMVPE0Predictor:
                 hidden = self.mel2hidden(mel)
                 hidden = hidden.squeeze(0).cpu().numpy()
                 f0 = self.decode(hidden, thred=thred)
+                if return_vuv:
+                    vuv = np.max(hidden, axis=1).astype(np.float32)
+                    return f0, vuv
                 return f0
             raise e
 

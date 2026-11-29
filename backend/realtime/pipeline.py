@@ -588,17 +588,34 @@ class Realtime_Pipeline:
                 feats.shape[1] * (1.0 - float(np.float32(return_length / p_len)))
             )
             if is_hsvc:
-                from backend.architectures.hsvc.pipeline import compute_energy_100hz_torch
+                from backend.architectures.hsvc.pipeline import (
+                    clean_hsvc_controls,
+                    compute_energy_100hz_torch,
+                )
 
                 energy_db, hf_energy_db = compute_energy_100hz_torch(audio, self.sample_rate, p_len)
                 f0_in = pitchf_p if pitchf_p is not None else torch.zeros((1, p_len), device=self.device, dtype=self.dtype)
-                vuv_conf = (f0_in > 1.0).to(self.dtype)
+                vuv_raw = getattr(self.f0_model, "last_vuv_conf", None)
+                if vuv_raw is not None and len(vuv_raw) >= p_len:
+                    vuv_conf = torch.as_tensor(vuv_raw[-p_len:], device=self.device, dtype=torch.float32).unsqueeze(0)
+                else:
+                    vuv_conf = (f0_in > 1.0).float()
+
+                f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
+                    f0_in, vuv_conf, energy_db, hf_energy_db, calibrate_quiet=False
+                )
+                if self.index and self.big_tsr is not None and index_rate > 0 and feats0 is not None:
+                    unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
+                    keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
+                    feats = (feats.float() * keep_mask + feats0.float() * (1.0 - keep_mask)).to(feats.dtype)
+
+                net_dtype = next(self.vc.net_g.parameters()).dtype
                 y_full = self.vc.net_g(
-                    feats.float(),
-                    f0_in.float(),
-                    vuv_conf.float(),
-                    energy_db,
-                    hf_energy_db,
+                    feats.to(net_dtype),
+                    f0_in.to(net_dtype),
+                    vuv_conf.to(net_dtype),
+                    energy_db.to(net_dtype),
+                    hf_energy_db.to(net_dtype),
                     self.torch_sid,
                 )[0, 0]
                 hop_out = self.vc.net_g.config.hop_in

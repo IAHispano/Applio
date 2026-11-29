@@ -51,12 +51,20 @@ def _build_pinned_query(logs_root: str) -> str:
                                     is_hsvc = True
                             except Exception:
                                 pass
-                        if not is_hsvc and "model_info.json" in files:
-                            try:
-                                with open(os.path.join(root, "model_info.json"), encoding="utf-8") as mf:
-                                    is_hsvc = json.load(mf).get("architecture") == "hsvc"
-                            except Exception:
-                                pass
+                        if not is_hsvc:
+                            candidate_dirs = [root]
+                            if os.path.basename(root) == "eval":
+                                candidate_dirs.append(os.path.dirname(root))
+                            for cdir in candidate_dirs:
+                                mi_path = os.path.join(cdir, "model_info.json")
+                                if os.path.isfile(mi_path):
+                                    try:
+                                        with open(mi_path, encoding="utf-8") as mf:
+                                            if str(json.load(mf).get("architecture", "")).lower() == "hsvc":
+                                                is_hsvc = True
+                                                break
+                                    except Exception:
+                                        pass
                         latest_is_hsvc = is_hsvc
     except Exception:
         pass

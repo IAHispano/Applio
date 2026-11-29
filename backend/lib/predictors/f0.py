@@ -65,9 +65,16 @@ class RMVPE:
         )
 
     def get_f0(self, x, filter_radius=0.03):
-        f0 = self.model.infer_from_audio(x, thred=filter_radius)
+        f0, vuv = self.model.infer_from_audio_with_vuv(x, thred=filter_radius)
         if self.high_register["enabled"]:
-            f0 = self._fix_high_register(x, f0, filter_radius)
+            f0_fixed = self._fix_high_register(x, f0, filter_radius)
+            # Lift confidence on frames newly voiced by the octave-down high-register guide
+            newly_voiced = (f0 <= 0) & (f0_fixed > 0)
+            if np.any(newly_voiced):
+                vuv = vuv.copy()
+                vuv[newly_voiced] = np.maximum(vuv[newly_voiced], 0.85)
+            f0 = f0_fixed
+        self.last_vuv_conf = vuv
         return f0
 
     def _fix_high_register(self, x, normal, thred, gate=150.0):

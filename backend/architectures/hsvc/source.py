@@ -153,10 +153,23 @@ class BandlimitedSourceGenerator(nn.Module):
         device = f0_100hz.device
 
         # Clean F0 contour and upsample control curves linearly to audio sample rate
-        voiced = (f0_100hz > 1.0).float()
-        f0_clean = torch.where(
-            f0_100hz > 1.0, f0_100hz.clamp(35.0, 2400.0), torch.full_like(f0_100hz, 150.0)
-        )
+        voiced_bool = f0_100hz > 1.0
+        voiced = voiced_bool.float()
+        f0_val = f0_100hz.clamp(35.0, 2400.0)
+        # Hold adjacent voiced F0 across unvoiced transitions so linear upsampling never sweeps
+        # through an artificial 150 Hz pitch jump during voicing onsets and offsets.
+        f0_clean = torch.where(voiced_bool, f0_val, torch.full_like(f0_val, 150.0))
+        if T > 1:
+            next_v = F.pad(voiced_bool[:, 1:], (0, 1), value=False)
+            next_f0 = F.pad(f0_val[:, 1:], (0, 1), value=150.0)
+            prev_v = F.pad(voiced_bool[:, :-1], (1, 0), value=False)
+            prev_f0 = F.pad(f0_val[:, :-1], (1, 0), value=150.0)
+            both_adj = (~voiced_bool) & prev_v & next_v
+            only_next = (~voiced_bool) & (~prev_v) & next_v
+            only_prev = (~voiced_bool) & prev_v & (~next_v)
+            f0_clean = torch.where(both_adj, 0.5 * (prev_f0 + next_f0), f0_clean)
+            f0_clean = torch.where(only_next, next_f0, f0_clean)
+            f0_clean = torch.where(only_prev, prev_f0, f0_clean)
 
         f0_sr = F.interpolate(
             f0_clean.unsqueeze(1), size=samples, mode="linear", align_corners=False

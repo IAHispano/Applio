@@ -29,6 +29,7 @@ import torch
 import torch.nn.functional as F
 import torchaudio
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
+from tqdm import tqdm
 
 sys.path.insert(0, os.getcwd())
 from backend.architectures.hsvc.pipeline import compute_energy_100hz_torch
@@ -54,6 +55,56 @@ def _format_duration(seconds: float) -> str:
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+class EpochRecorder:
+    """Records elapsed time per epoch in Applio RVC's terminal logging format."""
+
+    def __init__(self):
+        self.last_time = time.time()
+
+    def record(self) -> str:
+        now_time = time.time()
+        elapsed_time = round(now_time - self.last_time, 1)
+        self.last_time = now_time
+        elapsed_time_str = str(datetime.timedelta(seconds=int(elapsed_time)))
+        current_time = datetime.datetime.now().strftime("%H:%M:%S")
+        return f"time={current_time} | training_speed={elapsed_time_str}"
+
+
+def _compute_sub_f0_noise_loss(
+    y_hat: torch.Tensor,
+    y_ref: torch.Tensor,
+    f0_100hz: torch.Tensor,
+    energy_db: torch.Tensor,
+    sr: int,
+    hop_in: int,
+) -> torch.Tensor:
+    """Penalize excess sub-fundamental noise energy (60 Hz .. 0.72*f0) on voiced singing frames."""
+    n_fft = 2048 if sr >= 32000 else 1024
+    hop = hop_in  # 10 ms frame alignment with f0_100hz
+    win = torch.hann_window(n_fft, device=y_hat.device, dtype=torch.float32)
+    sg = torch.stft(y_hat[:, 0].float(), n_fft, hop, n_fft, win, center=True, return_complex=True).abs().pow(2)
+    sr_p = torch.stft(y_ref[:, 0].float(), n_fft, hop, n_fft, win, center=True, return_complex=True).abs().pow(2)
+    T = min(sg.shape[-1], f0_100hz.shape[-1])
+    sg, sr_p = sg[..., :T], sr_p[..., :T]
+    f0_t = f0_100hz[:, :T].float()
+    e_t = energy_db[:, :T].float()
+
+    voiced_high = (f0_t > 220.0) & (e_t > -50.0)
+    if not voiced_high.any():
+        return y_hat.new_tensor(0.0)
+
+    freqs = torch.linspace(0.0, sr / 2.0, n_fft // 2 + 1, device=y_hat.device, dtype=torch.float32).view(1, -1, 1)
+    sub_mask = (freqs >= 60.0) & (freqs <= (0.72 * f0_t).unsqueeze(1)) & voiced_high.unsqueeze(1)
+    if not sub_mask.any():
+        return y_hat.new_tensor(0.0)
+
+    # One-sided log-power excess penalty: never let noise branch leak louder than GT below f0
+    sub_g = torch.log(sg.clamp_min(1e-10))
+    sub_r = torch.log(sr_p.clamp_min(1e-10))
+    excess = F.relu(sub_g - sub_r - 0.35)
+    return (excess * sub_mask.float()).sum() / sub_mask.float().sum().clamp_min(1.0)
 
 
 def _resolve_device(device_arg: str, gpu_arg: str) -> str:
@@ -104,8 +155,9 @@ def _cleanup_exp_dir(exp_dir: str, model_name: str):
         return
     patterns = [
         os.path.join(exp_dir, f"{model_name}*.pth"),
-        os.path.join(exp_dir, "G_hsvc_latest.pt"),
+        os.path.join(exp_dir, "G_hsvc*.pt"),
         os.path.join(exp_dir, "events.out.tfevents.*"),
+        os.path.join(exp_dir, "eval", "events.out.tfevents.*"),
     ]
     removed = 0
     for pat in patterns:
@@ -201,6 +253,16 @@ class ApplioExpHSVCDataset(Dataset):
             )
         self.unique_sids = sorted(sids_seen)
         self.max_sid = max(self.unique_sids) if self.unique_sids else 0
+        try:
+            first_sr = sf.info(self.items[0][0]).samplerate
+            if first_sr != self.sr:
+                print(
+                    f"[HSVC] Warning: sliced_audios/ is {first_sr} Hz while training at {self.sr} Hz "
+                    f"(resampling on the fly; frequencies above {first_sr / 2000.0:.1f} kHz will be empty).",
+                    flush=True,
+                )
+        except Exception:
+            pass
 
     def __len__(self):
         return len(self.items)
@@ -419,7 +481,7 @@ def train_hsvc(
                 hop_in=(int(sample_rate) // 100) if (finetune_mode and sample_rate) else mcfg.hop_in,
                 crop_frames=tcfg["crop_frames"],
                 silence_aug_prob=tcfg["silence_aug_prob"],
-                gain_aug_db=0.0 if finetune_mode else float(tcfg.get("gain_aug_db", 3.0)),
+                gain_aug_db=float(tcfg.get("gain_aug_db", 3.0)),
                 sid=0,
                 cache_in_ram=bool(cache_data_in_gpu),
                 multi_speaker=(not finetune_mode),
@@ -449,7 +511,7 @@ def train_hsvc(
                 hop_in=mcfg.hop_in,
                 crop_frames=tcfg["crop_frames"],
                 silence_aug_prob=tcfg["silence_aug_prob"],
-                gain_aug_db=0.0 if finetune_mode else float(tcfg.get("gain_aug_db", 3.0)),
+                gain_aug_db=float(tcfg.get("gain_aug_db", 3.0)),
             )
             if not finetune_mode:
                 mcfg.num_speakers = max(mcfg.num_speakers, int(manifest.get("num_speakers", ds.max_sid + 1)) + 64)
@@ -549,23 +611,37 @@ def train_hsvc(
                     print(f"[HSVC] Could not load ContentVec anchor ({exc}); continuing without phonetic anchor.", flush=True)
             optim_g = torch.optim.AdamW(list(net_g.parameters()) + list(spk_adv.parameters()), lr=tcfg["learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
         elif not finetune_mode:
+            backbone_named_params = []
+            backbone_init = None
             optim_g = torch.optim.AdamW(net_g.parameters(), lr=tcfg["learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
         else:
+            backbone_named_params = [
+                (n, p) for n, p in net_g.named_parameters() if p.requires_grad and not n.startswith("timbre_bank.")
+            ]
+            backbone_init = {n: p.detach().clone() for n, p in backbone_named_params}
             optim_g = torch.optim.AdamW(
                 [
                     {"params": net_g.timbre_bank.parameters(), "lr": tcfg["finetune_timbre_lr"]},
-                    {"params": [p for n, p in net_g.named_parameters() if p.requires_grad and not n.startswith("timbre_bank.")], "lr": tcfg["finetune_backbone_lr"]},
+                    {"params": [p for _, p in backbone_named_params], "lr": tcfg["finetune_backbone_lr"]},
                 ],
                 betas=tuple(tcfg["betas"]),
                 weight_decay=tcfg["weight_decay"],
             )
+        if use_swap:
+            backbone_named_params = []
+            backbone_init = None
 
-        optim_d = torch.optim.AdamW(net_d.parameters(), lr=1.2e-4 if finetune_mode else tcfg["disc_learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
+        l2_sp_weight = float(tcfg.get("finetune_l2_sp_weight", 5e-4)) if finetune_mode else 0.0
+        ft_adv_max = float(tcfg.get("finetune_adv_weight", 0.35))
+        ft_disc_lr = float(tcfg.get("finetune_disc_lr", 5e-5))
+
+        optim_d = torch.optim.AdamW(net_d.parameters(), lr=ft_disc_lr if finetune_mode else tcfg["disc_learning_rate"], betas=tuple(tcfg["betas"]), weight_decay=tcfg["weight_decay"])
         sched_g = torch.optim.lr_scheduler.CosineAnnealingLR(optim_g, T_max=max(steps, 1), eta_min=tcfg["finetune_backbone_lr"] * 0.1)
-        sched_d = torch.optim.lr_scheduler.CosineAnnealingLR(optim_d, T_max=max(steps, 1), eta_min=1e-5)
+        sched_d = torch.optim.lr_scheduler.CosineAnnealingLR(optim_d, T_max=max(steps, 1), eta_min=5e-6 if finetune_mode else 1e-5)
 
         step = 0
         epoch_idx = 0
+        lowest_value = {"step": 0, "value": float("inf"), "epoch": 0}
         resume_ckpt = os.path.join(output_dir, "G_hsvc_latest.pt")
         if (not cleanup) and os.path.isfile(resume_ckpt):
             try:
@@ -582,6 +658,8 @@ def train_hsvc(
                 optim_d.load_state_dict(ck["optim_d"])
                 step = int(ck.get("step", 0))
                 epoch_idx = int(ck.get("epoch", 0))
+                if isinstance(ck.get("lowest_value"), dict):
+                    lowest_value.update(ck["lowest_value"])
                 print(f"[HSVC] Resumed training from epoch {epoch_idx}, step {step}.", flush=True)
             except Exception as e:
                 print(f"[HSVC] Could not resume from {resume_ckpt} ({e}); starting fresh.", flush=True)
@@ -590,8 +668,6 @@ def train_hsvc(
         adv_warmup = 0 if (finetune_mode and base_discriminator and os.path.isfile(base_discriminator)) else (50 if finetune_mode else tcfg["adv_warmup_steps"])
         dataset_length_str = _format_duration(getattr(ds, "total_duration_s", 0.0))
         creation_date = datetime.datetime.now().isoformat()
-        last_epoch_export = None
-        last_disc_export = None
 
         def _make_meta(ep: int, st: int) -> dict:
             return {
@@ -607,6 +683,7 @@ def train_hsvc(
             payload = {
                 "epoch": ep,
                 "step": st,
+                "lowest_value": lowest_value,
                 "net_g": net_g.state_dict(),
                 "ema_g": ema_g.state_dict(),
                 "net_d": net_d.state_dict(),
@@ -618,12 +695,16 @@ def train_hsvc(
                 payload["spk_critic"] = spk_critic.state_dict()
                 payload["optim_sc"] = optim_sc.state_dict()
             torch.save(payload, resume_ckpt)
+            if not save_only_latest:
+                torch.save(payload, os.path.join(output_dir, f"G_hsvc_{ep}e_{st}s.pt"))
 
         def _export_disc(path: str, st: int):
             torch.save({"architecture": "hsvc_disc", "step": st, "model": net_d.state_dict()}, path)
 
         t0 = time.time()
-        tb = HSVCTensorBoardLogger(output_dir, sample_rate=mcfg.sample_rate, hop_in=mcfg.hop_in)
+        tb_dir = os.path.join(output_dir, "eval")
+        os.makedirs(tb_dir, exist_ok=True)
+        tb = HSVCTensorBoardLogger(tb_dir, sample_rate=mcfg.sample_rate, hop_in=mcfg.hop_in)
         tb.log_run_summary(
             {
                 "Model Name": model_name,
@@ -644,225 +725,283 @@ def train_hsvc(
 
         use_amp = device.startswith("cuda")
         amp_dtype = torch.bfloat16 if (use_amp and torch.cuda.is_bf16_supported()) else torch.float16
+        use_scaler = use_amp and (amp_dtype == torch.float16)
+        scaler = torch.amp.GradScaler("cuda", enabled=use_scaler)
+        epoch_recorder = EpochRecorder()
         preview_sample = None
         last_swap_tb = {}
+        last_loss_g_val = 0.0
+        saved_ep_paths = set()
         while step < steps:
             epoch_idx += 1
-            for batch in loader:
-                if step >= steps:
-                    break
-                step_t0 = time.perf_counter()
-                content, f0, vuv_conf, energy_db, hf_energy_db, wave, sid = [b.to(device, non_blocking=True) for b in batch]
-                active_mask = (energy_db > -55.0).float()
-                if preview_sample is None:
-                    preview_sample = (
-                        content[:1].detach().cpu(),
-                        f0[:1].detach().cpu(),
-                        vuv_conf[:1].detach().cpu(),
-                        energy_db[:1].detach().cpu(),
-                        hf_energy_db[:1].detach().cpu(),
-                        wave[:1].detach().cpu(),
-                        sid[:1].detach().cpu(),
-                    )
-
-                if use_swap and (step < 70000 or step % 2 == 0):
-                    spk_critic.requires_grad_(True); spk_critic.train()
-                    sc_logits_real, _ = spk_critic(wave, active_mask, apply_specaug=True)
-                    loss_sc = F.cross_entropy(sc_logits_real, sid, label_smoothing=0.1)
-                    optim_sc.zero_grad(set_to_none=True); loss_sc.backward(); optim_sc.step()
-                    with torch.no_grad():
-                        spk_critic.eval()
-                        _, clean_emb = spk_critic(wave, active_mask, apply_specaug=False)
-                        spk_critic.update_centroids(clean_emb, sid)
-                    last_swap_tb["speaker_critic_acc"] = float((sc_logits_real.argmax(-1) == sid).float().mean().item())
-
-                if (not finetune_mode) and np.random.rand() < 0.35:
-                    c_scale = 1.0 + 0.05 * torch.randn(content.shape[0], 1, content.shape[-1], device=device)
-                    content_g = content * c_scale + 0.025 * torch.randn_like(content)
-                else:
-                    content_g = content
-
-                with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                    y_hat, z_content, _ = net_g(content_g, f0, vuv_conf, energy_db, hf_energy_db, sid, return_bottleneck=True)
-
-                total_s = wave.shape[-1]
-                d_start = int(np.random.randint(0, total_s - disc_samples + 1)) if total_s > disc_samples else 0
-                wave_d, yhat_d = wave[..., d_start : d_start + disc_samples], y_hat[..., d_start : d_start + disc_samples]
-
-                adv_weight = 0.7 if finetune_mode else min(1.0, max(0.0, (step - adv_warmup) / 1000.0))
-                loss_d_val = 0.0
-                grad_norm_d = None
-                if step >= adv_warmup:
-                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                        y_d_r, y_d_g, _, _ = net_d(wave_d, yhat_d.detach())
-                        loss_d, _, _ = discriminator_loss(y_d_r, y_d_g)
-                    optim_d.zero_grad(set_to_none=True); loss_d.backward()
-                    grad_norm_d = float(torch.nn.utils.clip_grad_norm_(net_d.parameters(), 10.0))
-                    optim_d.step()
-                    loss_d_val = float(loss_d.item())
-
-                losses = criterion(wave, y_hat, energy_db=energy_db)
-                loss_g1 = (
-                    28.0 * losses["mel"] + 8.0 * losses["stft_mag"] + 4.0 * losses["stft_sc"]
-                    + 6.0 * losses["delta"] + 3.0 * losses["rms"] + 35.0 * losses["silence"]
-                )
-                if use_swap:
-                    grl_ramp = min(1.0, step / 4000.0)
-                    grl_lam = float(tcfg.get("grl_weight", 0.25)) * grl_ramp
-                    u_logits = spk_adv(z_content.float(), active_mask, lambd=grl_lam)
-                    loss_grl = F.cross_entropy(u_logits, sid)
-                    spk_critic.requires_grad_(False); spk_critic.eval()
-                    sc_logits_r, sc_emb_r = spk_critic(y_hat, active_mask, apply_specaug=False)
-                    loss_spk_r = (
-                        0.35 * F.cross_entropy(sc_logits_r, sid, label_smoothing=0.1)
-                        + 1.5 * (1.0 - F.cosine_similarity(sc_emb_r, spk_critic.centroids[sid], dim=-1)).mean()
-                    )
-                    loss_g1 = loss_g1 + 0.80 * loss_grl + (0.45 if adv_weight > 0.0 else 0.25) * loss_spk_r
-                    last_swap_tb["grl_loss"] = float(loss_grl.item())
-                    last_swap_tb["grl_lambda"] = float(grl_lam)
-
-                adv_gen_val = 0.0
-                feat_match_val = 0.0
-                if step >= adv_warmup and adv_weight > 0.0:
-                    net_d.requires_grad_(False)
-                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                        _, y_d_g, fmap_r, fmap_g = net_d(wave_d, yhat_d)
-                    l_gen = generator_loss(y_d_g)[0]
-                    l_fm = feature_loss(fmap_r, fmap_g)
-                    adv_gen_val = float(l_gen.item())
-                    feat_match_val = float(l_fm.item())
-                    loss_g1 = loss_g1 + adv_weight * (l_gen + 1.5 * l_fm)
-                    net_d.requires_grad_(True)
-
-                optim_g.zero_grad(set_to_none=True); loss_g1.backward()
-
-                if use_swap and step >= tcfg["swap_start_steps"] and (step % tcfg.get("swap_every", 2) == 0):
-                    from backend.architectures.hsvc.pretrain import compute_band_log_energy
-
-                    rand_idx = torch.randint(0, len(valid_sids_t), (sid.shape[0],), device=device)
-                    tgt_sid = valid_sids_t[rand_idx]
-                    tgt_sid = torch.where(tgt_sid == sid, valid_sids_t[(rand_idx + 1) % len(valid_sids_t)], tgt_sid)
-                    use_unshifted = ((step // max(1, int(tcfg.get("swap_every", 2)))) % 2 == 0)
-                    if use_unshifted:
-                        ratio = torch.ones_like(sid, dtype=torch.float32)
-                    else:
-                        ratio = (spk_med_f0[tgt_sid] / spk_med_f0[sid].clamp_min(60.0)).clamp(0.65, 1.55)
-                    with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                        y_swap = net_g(content_g, f0 * ratio.unsqueeze(1), vuv_conf, energy_db, hf_energy_db, tgt_sid)
-                    sc_logits_s, sc_emb_s = spk_critic(y_swap, active_mask, apply_specaug=True)
-                    loss_swap_ce = F.cross_entropy(sc_logits_s, tgt_sid, label_smoothing=0.1)
-                    loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
-                    loss_swap_rms_48k = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
-                    if cv_resampler is not None:
-                        ys_16k_all = cv_resampler(y_swap[:, 0].float())
-                        with torch.no_grad():
-                            w_16k_all = cv_resampler(wave[:, 0].float())
-                        loss_swap_rms_16k = F.l1_loss(
-                            compute_10ms_log_rms(ys_16k_all.unsqueeze(1), 160),
-                            compute_10ms_log_rms(w_16k_all.unsqueeze(1), 160),
+            ep_loss_g_sum = 0.0
+            ep_batches = 0
+            with tqdm(
+                total=min(len(loader), max(1, steps - step)),
+                leave=False,
+                mininterval=0.5,
+            ) as pbar:
+                for batch in loader:
+                    if step >= steps:
+                        break
+                    step_t0 = time.perf_counter()
+                    content, f0, vuv_conf, energy_db, hf_energy_db, wave, sid = [b.to(device, non_blocking=True) for b in batch]
+                    active_mask = (energy_db > -55.0).float()
+                    if preview_sample is None:
+                        preview_sample = (
+                            content[:1].detach().cpu(),
+                            f0[:1].detach().cpu(),
+                            vuv_conf[:1].detach().cpu(),
+                            energy_db[:1].detach().cpu(),
+                            hf_energy_db[:1].detach().cpu(),
+                            wave[:1].detach().cpu(),
+                            sid[:1].detach().cpu(),
                         )
-                        loss_swap_rms = 2.0 * loss_swap_rms_48k + 1.5 * loss_swap_rms_16k
-                    else:
-                        ys_16k_all = w_16k_all = None
-                        loss_swap_rms = 2.0 * loss_swap_rms_48k
-                    e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
-                    with torch.no_grad():
-                        e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
-                    hf_tilt_s, hf_tilt_w = e_hf_s - e_mid_s, e_hf_w - e_mid_w
-                    loss_swap_hf = (
-                        1.2 * F.relu(hf_tilt_s - hf_tilt_w - 2.0).mean()
-                        + 0.4 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
-                        + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
-                    )
-                    if use_unshifted:
-                        voiced_mask = ((f0 > 50.0) & (energy_db > -45.0)).float()
-                        ev_sub_s, ev_low_s, _, _ = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+
+                    if use_swap and (step < 70000 or step % 2 == 0):
+                        spk_critic.requires_grad_(True); spk_critic.train()
+                        sc_logits_real, _ = spk_critic(wave, active_mask, apply_specaug=True)
+                        loss_sc = F.cross_entropy(sc_logits_real, sid, label_smoothing=0.1)
+                        optim_sc.zero_grad(set_to_none=True); loss_sc.backward(); optim_sc.step()
                         with torch.no_grad():
-                            ev_sub_w, ev_low_w, _, _ = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
-                        f0_has_sub = ((f0 > 50.0) & (f0 < 165.0) & (energy_db > -45.0)).float().mean(dim=1) > 0.12
-                        f0_has_low = voiced_mask.mean(dim=1) > 0.15
-                        loss_sub = (F.relu((ev_sub_w - ev_sub_s) - 9.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
-                        loss_low = (F.relu((ev_low_w - ev_low_s) - 6.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
-                        loss_swap_low = 1.0 * loss_sub + 0.6 * loss_low
-                        last_swap_tb["swap_sub_gap_db"] = float((ev_sub_s - ev_sub_w).mean().item())
+                            spk_critic.eval()
+                            _, clean_emb = spk_critic(wave, active_mask, apply_specaug=False)
+                            spk_critic.update_centroids(clean_emb, sid)
+                        last_swap_tb["speaker_critic_acc"] = float((sc_logits_real.argmax(-1) == sid).float().mean().item())
+
+                    if (not finetune_mode) and np.random.rand() < 0.35:
+                        c_scale = 1.0 + 0.05 * torch.randn(content.shape[0], 1, content.shape[-1], device=device)
+                        content_g = content * c_scale + 0.025 * torch.randn_like(content)
                     else:
-                        loss_swap_low = torch.tensor(0.0, device=device)
-                    net_d.requires_grad_(False)
+                        content_g = content
+
                     with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                        _, y_d_s, _, _ = net_d(wave_d, y_swap[..., d_start : d_start + disc_samples])
-                    loss_swap_adv = generator_loss(y_d_s)[0]
-                    net_d.requires_grad_(True)
-                    swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 3000.0)
-                    swap_loss = (
-                        0.70 * loss_swap_ce
-                        + 2.8 * loss_swap_cos
-                        + loss_swap_rms
-                        + 1.5 * loss_swap_adv
-                        + 1.5 * loss_swap_hf
-                        + 1.2 * loss_swap_low
-                    )
-                    if content_anchor is not None and ys_16k_all is not None:
-                        n_ca = min(6, y_swap.shape[0])
+                        y_hat, z_content, _ = net_g(content_g, f0, vuv_conf, energy_db, hf_energy_db, sid, return_bottleneck=True)
+
+                    total_s = wave.shape[-1]
+                    d_start = int(np.random.randint(0, total_s - disc_samples + 1)) if total_s > disc_samples else 0
+                    wave_d, yhat_d = wave[..., d_start : d_start + disc_samples], y_hat[..., d_start : d_start + disc_samples]
+
+                    if finetune_mode:
+                        adv_weight = ft_adv_max * min(1.0, max(0.0, (step - adv_warmup) / 200.0))
+                    else:
+                        adv_weight = min(1.0, max(0.0, (step - adv_warmup) / 1000.0))
+                    loss_d_val = 0.0
+                    grad_norm_d = None
+                    if step >= adv_warmup:
                         with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
-                            cv_swap = content_anchor(ys_16k_all[:n_ca])["last_hidden_state"]
+                            y_d_r, y_d_g, _, _ = net_d(wave_d, yhat_d.detach())
+                            loss_d, _, _ = discriminator_loss(y_d_r, y_d_g)
+                        loss_d_val = float(loss_d.item())
+                        # Adaptive D throttling during fine-tuning prevents D from overpowering G on 40+ epochs
+                        if (not finetune_mode) or (loss_d_val >= 0.35):
+                            optim_d.zero_grad(set_to_none=True)
+                            if use_scaler:
+                                scaler.scale(loss_d).backward()
+                                scaler.unscale_(optim_d)
+                                grad_norm_d = float(torch.nn.utils.clip_grad_norm_(net_d.parameters(), 10.0))
+                                scaler.step(optim_d)
+                            else:
+                                loss_d.backward()
+                                grad_norm_d = float(torch.nn.utils.clip_grad_norm_(net_d.parameters(), 10.0))
+                                optim_d.step()
+
+                    losses = criterion(wave, y_hat, energy_db=energy_db)
+                    loss_g1 = (
+                        28.0 * losses["mel"] + 8.0 * losses["stft_mag"] + 4.0 * losses["stft_sc"]
+                        + 6.0 * losses["delta"] + 3.0 * losses["rms"] + 35.0 * losses["silence"]
+                    )
+                    if finetune_mode:
+                        loss_sub_f0 = _compute_sub_f0_noise_loss(y_hat, wave, f0, energy_db, mcfg.sample_rate, mcfg.hop_in)
+                        loss_g1 = loss_g1 + 2.5 * loss_sub_f0
+                        if backbone_init is not None and l2_sp_weight > 0.0:
+                            l2_sp = sum((p - backbone_init[n]).pow(2).sum() for n, p in backbone_named_params)
+                            loss_g1 = loss_g1 + l2_sp_weight * l2_sp
+                    if use_swap:
+                        grl_ramp = min(1.0, step / 4000.0)
+                        grl_lam = float(tcfg.get("grl_weight", 0.25)) * grl_ramp
+                        u_logits = spk_adv(z_content.float(), active_mask, lambd=grl_lam)
+                        loss_grl = F.cross_entropy(u_logits, sid)
+                        spk_critic.requires_grad_(False); spk_critic.eval()
+                        sc_logits_r, sc_emb_r = spk_critic(y_hat, active_mask, apply_specaug=False)
+                        loss_spk_r = (
+                            0.35 * F.cross_entropy(sc_logits_r, sid, label_smoothing=0.1)
+                            + 1.5 * (1.0 - F.cosine_similarity(sc_emb_r, spk_critic.centroids[sid], dim=-1)).mean()
+                        )
+                        loss_g1 = loss_g1 + 0.80 * loss_grl + (0.45 if adv_weight > 0.0 else 0.25) * loss_spk_r
+                        last_swap_tb["grl_loss"] = float(loss_grl.item())
+                        last_swap_tb["grl_lambda"] = float(grl_lam)
+
+                    adv_gen_val = 0.0
+                    feat_match_val = 0.0
+                    if step >= adv_warmup and adv_weight > 0.0:
+                        net_d.requires_grad_(False)
+                        with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                            _, y_d_g, fmap_r, fmap_g = net_d(wave_d, yhat_d)
+                        l_gen = generator_loss(y_d_g)[0]
+                        l_fm = feature_loss(fmap_r, fmap_g)
+                        adv_gen_val = float(l_gen.item())
+                        feat_match_val = float(l_fm.item())
+                        loss_g1 = loss_g1 + adv_weight * (l_gen + 1.5 * l_fm)
+                        net_d.requires_grad_(True)
+
+                    optim_g.zero_grad(set_to_none=True)
+                    if use_scaler:
+                        scaler.scale(loss_g1).backward()
+                    else:
+                        loss_g1.backward()
+
+                    if use_swap and step >= tcfg["swap_start_steps"] and (step % tcfg.get("swap_every", 2) == 0):
+                        from backend.architectures.hsvc.pretrain import compute_band_log_energy
+
+                        rand_idx = torch.randint(0, len(valid_sids_t), (sid.shape[0],), device=device)
+                        tgt_sid = valid_sids_t[rand_idx]
+                        tgt_sid = torch.where(tgt_sid == sid, valid_sids_t[(rand_idx + 1) % len(valid_sids_t)], tgt_sid)
+                        use_unshifted = ((step // max(1, int(tcfg.get("swap_every", 2)))) % 2 == 0)
+                        if use_unshifted:
+                            ratio = torch.ones_like(sid, dtype=torch.float32)
+                        else:
+                            ratio = (spk_med_f0[tgt_sid] / spk_med_f0[sid].clamp_min(60.0)).clamp(0.65, 1.55)
+                        with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                            y_swap = net_g(content_g, f0 * ratio.unsqueeze(1), vuv_conf, energy_db, hf_energy_db, tgt_sid)
+                        sc_logits_s, sc_emb_s = spk_critic(y_swap, active_mask, apply_specaug=True)
+                        loss_swap_ce = F.cross_entropy(sc_logits_s, tgt_sid, label_smoothing=0.1)
+                        loss_swap_cos = (1.0 - F.cosine_similarity(sc_emb_s, spk_critic.centroids[tgt_sid], dim=-1)).mean()
+                        loss_swap_rms_48k = F.l1_loss(compute_10ms_log_rms(y_swap, mcfg.hop_in), compute_10ms_log_rms(wave, mcfg.hop_in))
+                        if cv_resampler is not None:
+                            ys_16k_all = cv_resampler(y_swap[:, 0].float())
                             with torch.no_grad():
-                                cv_ref = content_anchor(w_16k_all[:n_ca])["last_hidden_state"]
-                        m_cv = F.interpolate(active_mask[:n_ca].unsqueeze(1), size=cv_swap.shape[1], mode="nearest")[:, 0]
-                        cos_c = F.cosine_similarity(cv_swap.float(), cv_ref.float(), dim=-1)
-                        loss_swap_content = (F.relu(ca_hinge - cos_c) * m_cv).sum() / m_cv.sum().clamp_min(1.0)
-                        swap_loss = swap_loss + ca_weight * loss_swap_content
-                        last_swap_tb["swap_phonetic_cos"] = float((cos_c * m_cv).sum().item() / m_cv.sum().clamp_min(1.0).item())
-                    last_swap_tb["swap_target_acc"] = float((sc_logits_s.argmax(-1) == tgt_sid).float().mean().item())
-                    last_swap_tb["swap_hf_gap_db"] = float((e_hf_s - e_hf_w).mean().item())
-                    last_swap_tb["swap_rms_loss"] = float(loss_swap_rms.item())
-                    last_swap_tb["swap_adv_loss"] = float(loss_swap_adv.item())
-                    (swap_ramp * swap_loss).backward()
+                                w_16k_all = cv_resampler(wave[:, 0].float())
+                            loss_swap_rms_16k = F.l1_loss(
+                                compute_10ms_log_rms(ys_16k_all.unsqueeze(1), 160),
+                                compute_10ms_log_rms(w_16k_all.unsqueeze(1), 160),
+                            )
+                            loss_swap_rms = 2.0 * loss_swap_rms_48k + 1.5 * loss_swap_rms_16k
+                        else:
+                            ys_16k_all = w_16k_all = None
+                            loss_swap_rms = 2.0 * loss_swap_rms_48k
+                        e_sub_s, e_low_s, e_mid_s, e_hf_s = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
+                        with torch.no_grad():
+                            e_sub_w, e_low_w, e_mid_w, e_hf_w = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=active_mask)
+                        hf_tilt_s, hf_tilt_w = e_hf_s - e_mid_s, e_hf_w - e_mid_w
+                        loss_swap_hf = (
+                            1.2 * F.relu(hf_tilt_s - hf_tilt_w - 2.0).mean()
+                            + 0.4 * F.relu(hf_tilt_w - hf_tilt_s - 6.0).mean()
+                            + 0.8 * F.relu(e_hf_s - e_hf_w - 3.0).mean()
+                        )
+                        if use_unshifted:
+                            voiced_mask = ((f0 > 50.0) & (energy_db > -45.0)).float()
+                            ev_sub_s, ev_low_s, _, _ = compute_band_log_energy(y_swap, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                            with torch.no_grad():
+                                ev_sub_w, ev_low_w, _, _ = compute_band_log_energy(wave, sr=mcfg.sample_rate, frame_mask_bt=voiced_mask)
+                            f0_has_sub = ((f0 > 50.0) & (f0 < 165.0) & (energy_db > -45.0)).float().mean(dim=1) > 0.12
+                            f0_has_low = voiced_mask.mean(dim=1) > 0.15
+                            loss_sub = (F.relu((ev_sub_w - ev_sub_s) - 9.0) * f0_has_sub.float()).sum() / f0_has_sub.float().sum().clamp_min(1.0)
+                            loss_low = (F.relu((ev_low_w - ev_low_s) - 6.0) * f0_has_low.float()).sum() / f0_has_low.float().sum().clamp_min(1.0)
+                            loss_swap_low = 1.0 * loss_sub + 0.6 * loss_low
+                            last_swap_tb["swap_sub_gap_db"] = float((ev_sub_s - ev_sub_w).mean().item())
+                        else:
+                            loss_swap_low = torch.tensor(0.0, device=device)
+                        net_d.requires_grad_(False)
+                        with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                            _, y_d_s, _, _ = net_d(wave_d, y_swap[..., d_start : d_start + disc_samples])
+                        loss_swap_adv = generator_loss(y_d_s)[0]
+                        net_d.requires_grad_(True)
+                        swap_ramp = min(1.0, (step - tcfg["swap_start_steps"]) / 3000.0)
+                        swap_loss = (
+                            0.70 * loss_swap_ce
+                            + 2.8 * loss_swap_cos
+                            + loss_swap_rms
+                            + 1.5 * loss_swap_adv
+                            + 1.5 * loss_swap_hf
+                            + 1.2 * loss_swap_low
+                        )
+                        if content_anchor is not None and ys_16k_all is not None:
+                            n_ca = min(6, y_swap.shape[0])
+                            with torch.amp.autocast(device_type="cuda", dtype=amp_dtype, enabled=use_amp):
+                                cv_swap = content_anchor(ys_16k_all[:n_ca])["last_hidden_state"]
+                                with torch.no_grad():
+                                    cv_ref = content_anchor(w_16k_all[:n_ca])["last_hidden_state"]
+                            m_cv = F.interpolate(active_mask[:n_ca].unsqueeze(1), size=cv_swap.shape[1], mode="nearest")[:, 0]
+                            cos_c = F.cosine_similarity(cv_swap.float(), cv_ref.float(), dim=-1)
+                            loss_swap_content = (F.relu(ca_hinge - cos_c) * m_cv).sum() / m_cv.sum().clamp_min(1.0)
+                            swap_loss = swap_loss + ca_weight * loss_swap_content
+                            last_swap_tb["swap_phonetic_cos"] = float((cos_c * m_cv).sum().item() / m_cv.sum().clamp_min(1.0).item())
+                        last_swap_tb["swap_target_acc"] = float((sc_logits_s.argmax(-1) == tgt_sid).float().mean().item())
+                        last_swap_tb["swap_hf_gap_db"] = float((e_hf_s - e_hf_w).mean().item())
+                        last_swap_tb["swap_rms_loss"] = float(loss_swap_rms.item())
+                        last_swap_tb["swap_adv_loss"] = float(loss_swap_adv.item())
+                        if use_scaler:
+                            scaler.scale(swap_ramp * swap_loss).backward()
+                        else:
+                            (swap_ramp * swap_loss).backward()
 
-                grad_norm_g = float(torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0))
-                optim_g.step(); sched_g.step()
-                if step >= adv_warmup:
-                    sched_d.step()
-                update_ema(ema_g, net_g, decay=min(0.995 if finetune_mode else tcfg["ema_decay"], (1.0 + step) / (10.0 + step)))
-                step += 1
-                step_ms = (time.perf_counter() - step_t0) * 1000.0
+                    if use_scaler:
+                        scaler.unscale_(optim_g)
+                        grad_norm_g = float(torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0))
+                        scaler.step(optim_g)
+                        scaler.update()
+                    else:
+                        grad_norm_g = float(torch.nn.utils.clip_grad_norm_(net_g.parameters(), 10.0))
+                        optim_g.step()
+                    sched_g.step()
+                    if step >= adv_warmup:
+                        sched_d.step()
+                    update_ema(ema_g, net_g, decay=min(0.995 if finetune_mode else tcfg["ema_decay"], (1.0 + step) / (10.0 + step)))
+                    step += 1
+                    step_ms = (time.perf_counter() - step_t0) * 1000.0
+                    last_loss_g_val = float(loss_g1.item())
+                    ep_loss_g_sum += last_loss_g_val
+                    ep_batches += 1
 
-                if tb.enabled and (step == 1 or step % 25 == 0 or step == steps):
-                    tb.log_step_scalars(
-                        step=step,
-                        losses=losses,
-                        loss_g_total=float(loss_g1.item()),
-                        loss_d=loss_d_val,
-                        adv_gen=adv_gen_val,
-                        feat_match=feat_match_val,
-                        adv_weight=adv_weight,
-                        optim_g=optim_g,
-                        optim_d=optim_d,
-                        grad_norm_g=grad_norm_g,
-                        grad_norm_d=grad_norm_d,
-                        step_ms=step_ms,
-                        batch_audio_sec=float(wave.shape[0] * wave.shape[-1]) / float(mcfg.sample_rate),
-                        epoch=epoch_idx,
-                        wave_sample=wave[0],
-                        yhat_sample=y_hat[0],
-                        energy_sample=energy_db[0],
-                        swap_metrics=last_swap_tb if use_swap else None,
-                    )
+                    if tb.enabled and (step == 1 or step % 25 == 0 or step == steps):
+                        tb.log_step_scalars(
+                            step=step,
+                            losses=losses,
+                            loss_g_total=last_loss_g_val,
+                            loss_d=loss_d_val,
+                            adv_gen=adv_gen_val,
+                            feat_match=feat_match_val,
+                            adv_weight=adv_weight,
+                            optim_g=optim_g,
+                            optim_d=optim_d,
+                            grad_norm_g=grad_norm_g,
+                            grad_norm_d=grad_norm_d,
+                            step_ms=step_ms,
+                            batch_audio_sec=float(wave.shape[0] * wave.shape[-1]) / float(mcfg.sample_rate),
+                            epoch=epoch_idx,
+                            wave_sample=wave[0],
+                            yhat_sample=y_hat[0],
+                            energy_sample=energy_db[0],
+                            swap_metrics=last_swap_tb if use_swap else None,
+                        )
 
-                if tb.enabled and preview_sample is not None and (step == 1 or step % 500 == 0 or step == steps):
-                    swap_sid_p = None
-                    if use_swap and len(valid_sids_t) > 1:
-                        src_s = int(preview_sample[6][0].item())
-                        alt = [int(x) for x in valid_sids_t.tolist() if int(x) != src_s]
-                        if alt:
-                            swap_sid_p = torch.tensor([alt[0]], dtype=torch.long)
-                    tb.log_media_preview(step, ema_g, *preview_sample, swap_sid_1=swap_sid_p)
+                    if tb.enabled and preview_sample is not None and (step == 1 or step % 500 == 0 or step == steps):
+                        swap_sid_p = None
+                        if use_swap and len(valid_sids_t) > 1:
+                            src_s = int(preview_sample[6][0].item())
+                            alt = [int(x) for x in valid_sids_t.tolist() if int(x) != src_s]
+                            if alt:
+                                swap_sid_p = torch.tensor([alt[0]], dtype=torch.long)
+                        tb.log_media_preview(step, ema_g, *preview_sample, swap_sid_1=swap_sid_p)
 
-                if step % 100 == 0 or step == steps:
-                    print(
-                        f"[HSVC] step={step}/{steps} (epoch {epoch_idx}) mel={losses['mel'].item():.3f} "
-                        f"stft={losses['stft_mag'].item():.3f} sil={losses['silence'].item():.5f} elapsed={time.time()-t0:.1f}s",
-                        flush=True,
-                    )
+                    pbar.set_description_str(f"epoch={epoch_idx} | step={step}", refresh=False)
+                    pbar.update(1)
+                pbar.refresh()
+
+            avg_ep_loss_g = ep_loss_g_sum / max(1, ep_batches)
+            if avg_ep_loss_g < lowest_value["value"]:
+                lowest_value["value"] = avg_ep_loss_g
+                lowest_value["epoch"] = epoch_idx
+                lowest_value["step"] = step
+            lowest_value_rounded = round(lowest_value["value"], 3)
+            record = f"{model_name} | epoch={epoch_idx} | step={step} | {epoch_recorder.record()}"
+            if epoch_idx > 1:
+                record = (
+                    record
+                    + f" | lowest_value={lowest_value_rounded} (epoch {lowest_value['epoch']} and step {lowest_value['step']})"
+                )
+            print(record, flush=True)
 
             if save_every_epoch > 0 and epoch_idx % save_every_epoch == 0:
                 _save_resume(epoch_idx, step)
@@ -877,25 +1016,17 @@ def train_hsvc(
                 if save_every_weights:
                     ep_path = os.path.join(output_dir, f"{model_name}_{epoch_idx}e_{step}s.pth")
                     ema_g.export_package(ep_path, speaker_map=speaker_map, fp16=fp16_export, metadata=_make_meta(epoch_idx, step))
-                    if save_only_latest and last_epoch_export and os.path.isfile(last_epoch_export) and last_epoch_export != ep_path:
-                        try:
-                            os.remove(last_epoch_export)
-                        except OSError:
-                            pass
-                    last_epoch_export = ep_path
+                    saved_ep_paths.add(ep_path)
                     if not finetune_mode:
                         d_ep_path = os.path.join(output_dir, f"{model_name}_{epoch_idx}e_{step}s_d.pth")
                         _export_disc(d_ep_path, step)
-                        if save_only_latest and last_disc_export and os.path.isfile(last_disc_export) and last_disc_export != d_ep_path:
-                            try:
-                                os.remove(last_disc_export)
-                            except OSError:
-                                pass
-                        last_disc_export = d_ep_path
 
         _save_resume(epoch_idx, step)
-        pkg_path = os.path.join(output_dir, f"{model_name}.pth")
         final_meta = _make_meta(epoch_idx, step)
+        final_ep_path = os.path.join(output_dir, f"{model_name}_{epoch_idx}e_{step}s.pth")
+        if final_ep_path not in saved_ep_paths:
+            ema_g.export_package(final_ep_path, speaker_map=speaker_map, fp16=fp16_export, metadata=final_meta)
+        pkg_path = os.path.join(output_dir, f"{model_name}.pth")
         ema_g.export_package(pkg_path, speaker_map=speaker_map, fp16=fp16_export, metadata=final_meta)
         if not finetune_mode:
             disc_path = os.path.join(output_dir, f"{model_name}_d.pth")
@@ -917,7 +1048,16 @@ def train_hsvc(
                 )
         except Exception:
             pass
-        print(f"[HSVC] Exported final HSVC package -> {pkg_path} ({time.time()-t0:.1f}s)", flush=True)
+        lowest_value_rounded = round(lowest_value["value"], 3)
+        print(
+            f"Training has been successfully completed with {epoch_idx} epoch, {step} steps and {round(last_loss_g_val, 3)} loss gen.",
+            flush=True,
+        )
+        print(
+            f"Lowest generator loss: {lowest_value_rounded} at epoch {lowest_value['epoch']}, step {lowest_value['step']}",
+            flush=True,
+        )
+        print(f"Model {model_name} trained successfully.", flush=True)
         return pkg_path
     finally:
         if tb is not None:
