@@ -247,7 +247,7 @@ class VoiceConverter:
 
         if (
             kwargs.get("cleanup_mode", "off") != "off"
-            and kwargs.get("cleanup_stage", "input") == "output"
+            and kwargs.get("cleanup_stage", "input") in ("output", "both")
         ):
             from backend.lib.tools.audio_cleanup import cleanup_audio
 
@@ -627,7 +627,10 @@ if __name__ == "__main__":
         "--cleanup-mode", choices=("off", "light", "speech"), default="off"
     )
     parser.add_argument("--cleanup-strength", type=float, default=12)
-    parser.add_argument("--cleanup-stage", choices=("input", "output"), default="input")
+    parser.add_argument(
+        "--cleanup-stage", choices=("input", "output", "both"), default="input"
+    )
+    parser.add_argument("--noise-gate-db", type=float, default=-100.0)
 
     args = parser.parse_args()
     infer_kwargs = vars(args)

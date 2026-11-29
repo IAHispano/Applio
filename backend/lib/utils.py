@@ -165,13 +165,18 @@ def load_audio_infer(
             audio = librosa.to_mono(audio.T)
         if (
             kwargs.get("cleanup_mode", "off") != "off"
-            and kwargs.get("cleanup_stage", "input") == "input"
+            and kwargs.get("cleanup_stage", "input") in ("input", "both")
         ):
             from backend.lib.tools.audio_cleanup import cleanup_audio
 
             audio = cleanup_audio(
                 audio, sr, kwargs["cleanup_mode"], kwargs.get("cleanup_strength", 12)
             )
+        noise_gate_db = float(kwargs.get("noise_gate_db", -100.0))
+        if noise_gate_db > -95.0:
+            from backend.lib.tools.audio_cleanup import apply_soft_noise_gate
+
+            audio = apply_soft_noise_gate(audio, sr, threshold_db=noise_gate_db)
         if sr != sample_rate:
             import librosa
 

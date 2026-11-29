@@ -133,6 +133,8 @@ def _base_infer_kwargs(
     onnx_precision="auto",
     cleanup_mode="off",
     cleanup_strength=12,
+    cleanup_stage="input",
+    noise_gate_db=-100.0,
 ):
     return {
         "model_path": pth_path,
@@ -157,6 +159,8 @@ def _base_infer_kwargs(
         "onnx_precision": onnx_precision,
         "cleanup_mode": cleanup_mode,
         "cleanup_strength": cleanup_strength,
+        "cleanup_stage": cleanup_stage,
+        "noise_gate_db": noise_gate_db,
     }
 
 
@@ -185,6 +189,8 @@ def run_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "input",
+    noise_gate_db: float = -100.0,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -209,6 +215,8 @@ def run_infer_script(
         onnx_precision=onnx_precision,
         cleanup_mode=cleanup_mode,
         cleanup_strength=cleanup_strength,
+        cleanup_stage=cleanup_stage,
+        noise_gate_db=noise_gate_db,
     )
     kwargs["audio_input_path"] = input_path
     kwargs["audio_output_path"] = output_path
@@ -244,6 +252,8 @@ def run_batch_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "input",
+    noise_gate_db: float = -100.0,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -268,6 +278,8 @@ def run_batch_infer_script(
         onnx_precision=onnx_precision,
         cleanup_mode=cleanup_mode,
         cleanup_strength=cleanup_strength,
+        cleanup_stage=cleanup_stage,
+        noise_gate_db=noise_gate_db,
     )
     kwargs["audio_input_paths"] = input_folder
     kwargs["audio_output_path"] = output_folder
@@ -303,6 +315,8 @@ def run_tts_script(
     formant_timbre: float = 1.0,
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "output",
+    noise_gate_db: float = -100.0,
 ):
     tts_script_path = os.path.join(
         current_script_directory, "backend", "lib", "tools", "tts.py"
@@ -803,6 +817,18 @@ def _infer_opts(func):
             type=click.FloatRange(1, 30),
             default=12,
             help="Noise reduction limit in dB.",
+        ),
+        click.option(
+            "--cleanup-stage",
+            type=click.Choice(["input", "output", "both"]),
+            default="input",
+            help="Apply cleanup to input (prevents metallic noise), output (removes dataset noise), or both.",
+        ),
+        click.option(
+            "--noise-gate-db",
+            type=click.FloatRange(-100, -20),
+            default=-100.0,
+            help="Smooth background noise gate threshold in dB (-100 disables). Safe for speech and singing.",
         ),
         click.option(
             "--pitch",

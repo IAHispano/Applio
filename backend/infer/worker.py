@@ -101,6 +101,8 @@ def map_params(params: dict, input_path: str, output_path: str) -> dict:
         "sid": int(params.get("sid", 0)),
         "cleanup_mode": params.get("cleanupMode", "off"),
         "cleanup_strength": float(params.get("cleanupStrength", 12)),
+        "cleanup_stage": params.get("cleanupStage", "input"),
+        "noise_gate_db": float(params.get("noiseGateDb", -100.0)),
     }
 
 

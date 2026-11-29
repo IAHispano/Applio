@@ -211,6 +211,10 @@ class HSVCPipeline:
         streaming: bool = False,
         chunk_frames: int = 8,
         ref_audio: Optional[Union[str, Tuple[np.ndarray, int]]] = None,
+        cleanup_mode: str = "off",
+        cleanup_strength: float = 12.0,
+        cleanup_stage: str = "input",
+        noise_gate_db: float = -100.0,
     ) -> np.ndarray:
         """
         Convert an in-memory waveform to the target speaker at 48 kHz.
@@ -225,14 +229,28 @@ class HSVCPipeline:
             streaming (bool): If True, run bounded-context phase-continuous streaming.
             chunk_frames (int): Streaming chunk size in 10 ms frames (default: 8 = 80 ms).
             ref_audio (Optional[Union[str, Tuple[np.ndarray, int]]]): Optional one-shot reference clip.
+            cleanup_mode (str): Optional denoiser: ``"off"``, ``"light"`` (FFmpeg), or ``"speech"`` (DeepFilterNet3).
+            cleanup_strength (float): Noise reduction limit in dB (1..30).
+            cleanup_stage (str): Where to apply cleanup: ``"input"``, ``"output"``, or ``"both"``.
+            noise_gate_db (float): Smooth soft-knee background noise gate threshold in dB (<= -95 disables).
 
         Returns:
             np.ndarray: Clipped mono output waveform at ``self.sr``.
         """
+        work_audio = audio
+        if cleanup_mode != "off" and cleanup_stage in ("input", "both"):
+            from backend.lib.tools.audio_cleanup import cleanup_audio
+
+            work_audio = cleanup_audio(work_audio, orig_sr, cleanup_mode, cleanup_strength)
+        if float(noise_gate_db) > -95.0:
+            from backend.lib.tools.audio_cleanup import apply_soft_noise_gate
+
+            work_audio = apply_soft_noise_gate(work_audio, orig_sr, threshold_db=float(noise_gate_db))
+
         ref_timbre = self.extract_reference_timbre(ref_audio) if ref_audio is not None else None
         sid = 0 if ref_timbre is not None else self.resolve_speaker(speaker_id)
         content, f0, vuv_conf, energy_db, hf_energy_db = self.extract_features(
-            audio, orig_sr, index_rate=index_rate
+            work_audio, orig_sr, index_rate=index_rate
         )
         if pitch_shift != 0.0:
             f0 = np.where(f0 > 1.0, f0 * (2.0 ** (pitch_shift / 12.0)), 0.0)
@@ -240,7 +258,7 @@ class HSVCPipeline:
         # Auto-chunk long waveforms (>20s) via phase-continuous 10s OLA chunks to prevent GPU OOM on full songs
         if streaming or len(f0) > 2000:
             eff_chunk = chunk_frames if streaming else 1000
-            return self.streamer.stream_full_features(
+            out = self.streamer.stream_full_features(
                 content,
                 f0,
                 vuv_conf,
@@ -251,16 +269,21 @@ class HSVCPipeline:
                 noise_scale=noise_scale,
                 ref_timbre=ref_timbre,
             )
+        else:
+            c_t = torch.from_numpy(content).unsqueeze(0).to(self.device)
+            f0_t = torch.from_numpy(f0).unsqueeze(0).to(self.device)
+            vc_t = torch.from_numpy(vuv_conf).unsqueeze(0).to(self.device)
+            e_t = torch.from_numpy(energy_db).unsqueeze(0).to(self.device)
+            hf_t = torch.from_numpy(hf_energy_db).unsqueeze(0).to(self.device)
+            sid_t = torch.tensor([sid], dtype=torch.long, device=self.device)
+            out = self.model(
+                c_t, f0_t, vc_t, e_t, hf_t, sid_t, noise_scale=noise_scale, ref_timbre=ref_timbre
+            )[0, 0].cpu().float().numpy()
 
-        c_t = torch.from_numpy(content).unsqueeze(0).to(self.device)
-        f0_t = torch.from_numpy(f0).unsqueeze(0).to(self.device)
-        vc_t = torch.from_numpy(vuv_conf).unsqueeze(0).to(self.device)
-        e_t = torch.from_numpy(energy_db).unsqueeze(0).to(self.device)
-        hf_t = torch.from_numpy(hf_energy_db).unsqueeze(0).to(self.device)
-        sid_t = torch.tensor([sid], dtype=torch.long, device=self.device)
-        out = self.model(
-            c_t, f0_t, vc_t, e_t, hf_t, sid_t, noise_scale=noise_scale, ref_timbre=ref_timbre
-        )[0, 0].cpu().float().numpy()
+        if cleanup_mode != "off" and cleanup_stage in ("output", "both"):
+            from backend.lib.tools.audio_cleanup import cleanup_audio
+
+            out = cleanup_audio(out, self.sr, cleanup_mode, cleanup_strength)
         return np.clip(out, -1.0, 1.0)
 
     def convert_file(
@@ -274,6 +297,10 @@ class HSVCPipeline:
         streaming: bool = False,
         chunk_frames: int = 8,
         ref_audio: Optional[str] = None,
+        cleanup_mode: str = "off",
+        cleanup_strength: float = 12.0,
+        cleanup_stage: str = "input",
+        noise_gate_db: float = -100.0,
     ) -> str:
         wav, sr = sf.read(input_path, dtype="float32")
         out = self.convert_array(
@@ -286,6 +313,10 @@ class HSVCPipeline:
             streaming=streaming,
             chunk_frames=chunk_frames,
             ref_audio=ref_audio,
+            cleanup_mode=cleanup_mode,
+            cleanup_strength=cleanup_strength,
+            cleanup_stage=cleanup_stage,
+            noise_gate_db=noise_gate_db,
         )
         os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
         sf.write(output_path, out, self.sr, subtype="PCM_16")
@@ -304,6 +335,10 @@ def main():
     p.add_argument("--index", default="", help="Optional FAISS .index path")
     p.add_argument("--index-rate", type=float, default=0.0, help="FAISS retrieval blend ratio [0..1]")
     p.add_argument("--noise-scale", type=float, default=1.0, help="Aperiodic/breath noise scale [0..1.5]")
+    p.add_argument("--cleanup-mode", choices=("off", "light", "speech"), default="off", help="Background denoiser (light=FFmpeg, speech=DeepFilterNet3)")
+    p.add_argument("--cleanup-strength", type=float, default=12.0, help="Noise reduction limit in dB [1..30]")
+    p.add_argument("--cleanup-stage", choices=("input", "output", "both"), default="input", help="Apply cleanup to input, output (removes dataset noise), or both")
+    p.add_argument("--noise-gate-db", type=float, default=-100.0, help="Smooth soft-knee background noise gate threshold in dB (<= -95 disables)")
     p.add_argument("--streaming", action="store_true", help="Use bounded-context phase-continuous streaming")
     p.add_argument("--chunk-frames", type=int, default=8, help="Streaming chunk size in 10ms frames (8 = 80ms)")
     p.add_argument("--target-sr", type=int, default=None, help="Optional zero-shot target sample rate (24000/32000/40000/44100/48000)")
@@ -331,6 +366,10 @@ def main():
         streaming=args.streaming,
         chunk_frames=args.chunk_frames,
         ref_audio=args.ref_audio or None,
+        cleanup_mode=args.cleanup_mode,
+        cleanup_strength=args.cleanup_strength,
+        cleanup_stage=args.cleanup_stage,
+        noise_gate_db=args.noise_gate_db,
     )
     print(f"Converted -> {out}")
 

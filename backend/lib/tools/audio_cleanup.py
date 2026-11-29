@@ -208,7 +208,7 @@ def cleanup_audio(audio, sample_rate, mode="off", strength=12):
         source, target = folder / "input.wav", folder / "output.wav"
         if mode == "light":
             sf.write(source, work, rate, subtype="FLOAT")
-            filters = f"apad=pad_dur=0.05,afftdn=nr={strength:g}:nf=-50:tn=1:gs=8,atrim=start_sample=1200:end_sample={length + 1200},asetpts=PTS-STARTPTS"
+            filters = f"apad=pad_dur=0.05,afftdn=nr={strength:g}:nf=-65:tn=1:gs=8,atrim=start_sample=1200:end_sample={length + 1200},asetpts=PTS-STARTPTS"
             _run(
                 [
                     _ffmpeg(),
@@ -273,6 +273,83 @@ def cleanup_audio(audio, sample_rate, mode="off", strength=12):
             "Audio cleanup changed the audio shape or produced invalid samples"
         )
     return cleaned
+
+
+def apply_soft_noise_gate(
+    audio,
+    sample_rate,
+    threshold_db=-100.0,
+    knee_db=6.0,
+    max_attenuation_db=45.0,
+    attack_ms=15.0,
+    release_ms=120.0,
+    hold_ms=40.0,
+):
+    """Smooth soft-knee background noise gate (safe for both speech and singing).
+
+    Attenuates quiet background room noise / hum below ``threshold_db`` before
+    feature extraction so it does not turn into metallic buzz during conversion.
+    Returns ``audio`` unchanged when ``threshold_db <= -95.0``.
+    """
+    threshold_db = float(threshold_db)
+    if not math.isfinite(threshold_db) or threshold_db <= -95.0:
+        return audio
+    original = np.asarray(audio)
+    if original.size == 0:
+        return audio
+    data = original.astype(np.float32, copy=False)
+    mono = data.mean(axis=1) if data.ndim == 2 else data
+
+    hop = max(1, int(sample_rate) // 100)  # 10 ms frames
+    win = hop * 2
+    n_samples = len(mono)
+    n_frames = max(1, (n_samples + hop - 1) // hop)
+    pad = hop // 2
+    needed = (n_frames - 1) * hop + win
+    padded = np.pad(mono, (pad, max(0, needed - n_samples - pad)), mode="constant")
+    frames = np.lib.stride_tricks.sliding_window_view(padded, win)[::hop][:n_frames]
+    frame_rms = np.sqrt(np.mean(frames * frames, axis=1, dtype=np.float64) + 1e-18)
+    frame_db = (20.0 * np.log10(np.maximum(frame_rms, 1e-9))).astype(np.float32)
+
+    # 1-frame lookahead + short hold prevents clipping consonant attacks or word tails
+    lookahead = np.concatenate([frame_db[1:], frame_db[-1:]])
+    peak_db = np.maximum(frame_db, lookahead)
+    hold_frames = max(1, int(round(hold_ms / 10.0)))
+    if hold_frames > 1 and n_frames > hold_frames:
+        # Causal trailing max over hold window
+        held = peak_db.copy()
+        for k in range(1, hold_frames):
+            held[k:] = np.maximum(held[k:], peak_db[:-k])
+        peak_db = held
+
+    alpha_atk = 1.0 - math.exp(-10.0 / max(1.0, float(attack_ms)))
+    alpha_rel = 1.0 - math.exp(-10.0 / max(1.0, float(release_ms)))
+    env_db = np.empty_like(peak_db)
+    cur = float(peak_db[0])
+    for i in range(n_frames):
+        val = float(peak_db[i])
+        a = alpha_atk if val > cur else alpha_rel
+        cur = cur + a * (val - cur)
+        env_db[i] = cur
+
+    # Smooth soft-knee downward expander: gentle knee around threshold, 4:1 expansion below
+    knee = max(2.0, float(knee_db))
+    below = (threshold_db + 0.25 * knee) - env_db  # > 0 as signal enters knee near threshold
+    att_db = np.zeros_like(env_db)
+    in_knee = (below > 0.0) & (below < knee)
+    att_db[in_knee] = (below[in_knee] ** 2) / (2.0 * knee) * 4.0
+    deep = below >= knee
+    att_db[deep] = (knee / 2.0) * 4.0 + (below[deep] - knee) * 4.0
+    att_db = np.clip(att_db, 0.0, float(max_attenuation_db))
+
+    gain_frames = (10.0 ** (-att_db / 20.0)).astype(np.float32)
+    frame_centers = (np.arange(n_frames, dtype=np.float32) + 0.5) * hop
+    sample_idx = np.arange(n_samples, dtype=np.float32)
+    gain_samples = np.interp(sample_idx, frame_centers, gain_frames).astype(np.float32)
+
+    if data.ndim == 2:
+        return (data * gain_samples[:, None]).astype(data.dtype, copy=False)
+    return (data * gain_samples).astype(data.dtype, copy=False)
 
 
 def cleanup_file(path, mode="off", strength=12):

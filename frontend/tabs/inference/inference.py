@@ -183,6 +183,8 @@ def update_sliders(preset):
         values["protect"],
         values.get("cleanup_mode", "off"),
         values.get("cleanup_strength", 12),
+        values.get("cleanup_stage", "input"),
+        values.get("noise_gate_db", -100),
     )
 
 
@@ -209,7 +211,14 @@ def import_presets(file_path):
 
 
 def get_presets_data(
-    pitch, index_rate, rms_mix_rate, protect, cleanup_mode="off", cleanup_strength=12
+    pitch,
+    index_rate,
+    rms_mix_rate,
+    protect,
+    cleanup_mode="off",
+    cleanup_strength=12,
+    cleanup_stage="input",
+    noise_gate_db=-100,
 ):
     return {
         "pitch": pitch,
@@ -218,6 +227,8 @@ def get_presets_data(
         "protect": protect,
         "cleanup_mode": cleanup_mode,
         "cleanup_strength": cleanup_strength,
+        "cleanup_stage": cleanup_stage,
+        "noise_gate_db": noise_gate_db,
     }
 
 
@@ -229,11 +240,20 @@ def export_presets_button(
     protect,
     cleanup_mode="off",
     cleanup_strength=12,
+    cleanup_stage="input",
+    noise_gate_db=-100,
 ):
     if preset_name:
         file_path = os.path.join(PRESETS_DIR, f"{preset_name}.json")
         presets_data = get_presets_data(
-            pitch, index_rate, rms_mix_rate, protect, cleanup_mode, cleanup_strength
+            pitch,
+            index_rate,
+            rms_mix_rate,
+            protect,
+            cleanup_mode,
+            cleanup_strength,
+            cleanup_stage,
+            noise_gate_db,
         )
         with open(file_path, "w", encoding="utf-8") as json_file:
             json.dump(presets_data, json_file, ensure_ascii=False, indent=4)
@@ -851,7 +871,20 @@ def inference_tab():
                             value="off",
                             interactive=True,
                             info=i18n(
-                                "Cleans input before conversion. Speech mode downloads about 35 MB on first use and may suppress singing. Processing stays local."
+                                "Reduces background noise locally. Speech mode downloads ~35 MB on first use and works best on speech (may suppress singing)."
+                            ),
+                        )
+                        cleanup_stage = gr.Dropdown(
+                            label=i18n("Apply cleanup to"),
+                            choices=[
+                                (i18n("Input (prevents metallic noise)"), "input"),
+                                (i18n("Output (removes dataset noise)"), "output"),
+                                (i18n("Both (input & output)"), "both"),
+                            ],
+                            value="input",
+                            interactive=True,
+                            info=i18n(
+                                "Input stops noisy audio from turning metallic. Output removes background hiss learned from noisy training datasets. Both cleans input and output."
                             ),
                         )
                         cleanup_strength = gr.Slider(
@@ -862,7 +895,18 @@ def inference_tab():
                             label=i18n("Noise reduction limit (dB)"),
                             interactive=True,
                             info=i18n(
-                                "Higher values remove more noise and can change the voice."
+                                "Higher values remove more noise (15–24 dB recommended for noisy datasets) and can subtly change the voice."
+                            ),
+                        )
+                        noise_gate_db = gr.Slider(
+                            minimum=-100,
+                            maximum=-20,
+                            step=1,
+                            value=-100,
+                            label=i18n("Background noise gate (dB)"),
+                            interactive=True,
+                            info=i18n(
+                                "Smoothly silences quiet background room noise before conversion (-100 = Off; try -50 to -40 dB). Safe for both speech and singing."
                             ),
                         )
                     with gr.Accordion(i18n("Formant Shifting"), open=False):
@@ -974,6 +1018,8 @@ def inference_tab():
                         protect,
                         cleanup_mode,
                         cleanup_strength,
+                        cleanup_stage,
+                        noise_gate_db,
                     ],
                 )
                 export_button.click(
@@ -986,6 +1032,8 @@ def inference_tab():
                         protect,
                         cleanup_mode,
                         cleanup_strength,
+                        cleanup_stage,
+                        noise_gate_db,
                     ],
                 )
 
@@ -997,7 +1045,11 @@ def inference_tab():
                     try:
                         gr.Info(i18n("Converting audio..."))
                         result = run_infer_script(
-                            *args[:-2], cleanup_mode=args[-2], cleanup_strength=args[-1]
+                            *args[:-4],
+                            cleanup_mode=args[-4],
+                            cleanup_strength=args[-3],
+                            cleanup_stage=args[-2],
+                            noise_gate_db=args[-1],
                         )
                         gr.Info(result[0])
                         return result
@@ -1022,7 +1074,11 @@ def inference_tab():
                         return message
                     try:
                         return run_batch_infer_script(
-                            *args[:-2], cleanup_mode=args[-2], cleanup_strength=args[-1]
+                            *args[:-4],
+                            cleanup_mode=args[-4],
+                            cleanup_strength=args[-3],
+                            cleanup_stage=args[-2],
+                            noise_gate_db=args[-1],
                         )
                     except Exception:
                         traceback.print_exc()
@@ -1220,7 +1276,20 @@ def inference_tab():
                             value="off",
                             interactive=True,
                             info=i18n(
-                                "Cleans input before conversion. Speech mode downloads about 35 MB on first use and may suppress singing. Processing stays local."
+                                "Reduces background noise locally. Speech mode downloads ~35 MB on first use and works best on speech (may suppress singing)."
+                            ),
+                        )
+                        cleanup_stage_batch = gr.Dropdown(
+                            label=i18n("Apply cleanup to"),
+                            choices=[
+                                (i18n("Input (prevents metallic noise)"), "input"),
+                                (i18n("Output (removes dataset noise)"), "output"),
+                                (i18n("Both (input & output)"), "both"),
+                            ],
+                            value="input",
+                            interactive=True,
+                            info=i18n(
+                                "Input stops noisy audio from turning metallic. Output removes background hiss learned from noisy training datasets. Both cleans input and output."
                             ),
                         )
                         cleanup_strength_batch = gr.Slider(
@@ -1231,7 +1300,18 @@ def inference_tab():
                             label=i18n("Noise reduction limit (dB)"),
                             interactive=True,
                             info=i18n(
-                                "Higher values remove more noise and can change the voice."
+                                "Higher values remove more noise (15–24 dB recommended for noisy datasets) and can subtly change the voice."
+                            ),
+                        )
+                        noise_gate_db_batch = gr.Slider(
+                            minimum=-100,
+                            maximum=-20,
+                            step=1,
+                            value=-100,
+                            label=i18n("Background noise gate (dB)"),
+                            interactive=True,
+                            info=i18n(
+                                "Smoothly silences quiet background room noise before conversion (-100 = Off; try -50 to -40 dB). Safe for both speech and singing."
                             ),
                         )
                     with gr.Accordion(i18n("Formant Shifting"), open=False):
@@ -1329,6 +1409,8 @@ def inference_tab():
                         protect_batch,
                         cleanup_mode_batch,
                         cleanup_strength_batch,
+                        cleanup_stage_batch,
+                        noise_gate_db_batch,
                     ],
                 )
                 export_button.click(
@@ -1341,6 +1423,8 @@ def inference_tab():
                         protect_batch,
                         cleanup_mode_batch,
                         cleanup_strength_batch,
+                        cleanup_stage_batch,
+                        noise_gate_db_batch,
                     ],
                     outputs=[],
                 )
@@ -1572,6 +1656,8 @@ def inference_tab():
             sid,
             cleanup_mode,
             cleanup_strength,
+            cleanup_stage,
+            noise_gate_db,
         ],
         outputs=[vc_output1, vc_output2],
     )
@@ -1605,6 +1691,8 @@ def inference_tab():
             sid_batch,
             cleanup_mode_batch,
             cleanup_strength_batch,
+            cleanup_stage_batch,
+            noise_gate_db_batch,
         ],
         outputs=[vc_output3],
     ).then(
