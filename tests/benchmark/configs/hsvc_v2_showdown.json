@@ -15,15 +15,15 @@
   },
   "models": [
     {
-      "name": "HSVC-Base-48k v2 (150k)",
+      "name": "HSVC-Base-48k v2",
       "kind": "hsvc",
-      "model_path": "logs/pretrain_v2/hsvc_base_48k_v2/hsvc_base_48k_v2.pth",
+      "model_path": "models/pretraineds/hsvc/hsvc_base_48k.pth",
       "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
     },
     {
       "name": "HSVC-Base-48k v2 (Stream 80ms)",
       "kind": "hsvc",
-      "model_path": "logs/pretrain_v2/hsvc_base_48k_v2/hsvc_base_48k_v2.pth",
+      "model_path": "models/pretraineds/hsvc/hsvc_base_48k.pth",
       "streaming": true,
       "chunk_frames": 8,
       "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
@@ -31,7 +31,7 @@
     {
       "name": "HSVC-Base-48k v1 (100k)",
       "kind": "hsvc",
-      "model_path": "models/pretraineds/hsvc/hsvc_base_48k.pth",
+      "model_path": "models/pretraineds/hsvc/v1_backup/hsvc_base_48k.pth",
       "targets": ["exp_ex01", "gt_EN-Alto-1", "gt_ES-Bass-1"]
     }
   ]
