@@ -298,8 +298,8 @@ if __name__ == "__main__":
     print("ALL HSVC VERIFICATION TESTS PASSED!")
 
 
-def test_streamed_harmonics_follow_full_pitch_contour():
-    """Isolate harmonic synthesis so bounded neural context and noise cannot mask phase errors."""
+def test_streamed_source_keeps_pitch_and_noise_aligned():
+    """Isolate the excitation so neural context cannot mask alignment errors."""
     from types import SimpleNamespace
 
     from backend.architectures.hsvc.source import BandlimitedSourceGenerator
@@ -309,11 +309,20 @@ def test_streamed_harmonics_follow_full_pitch_contour():
             super().__init__()
             self.config = SimpleNamespace(hop_in=sr // 100, sample_rate=sr)
             self.source = BandlimitedSourceGenerator(sample_rate=sr, hop_in=self.config.hop_in)
+            self.noise_windows = []
 
-        def forward(self, content, f0, vuv, energy, hf_energy, sid,
-                    init_turns=None, noise_scale=1.0, ref_timbre=None, source_f0_sr=None):
+        def forward(
+            self, content, f0, vuv, energy, hf_energy, sid,
+            init_turns=None, noise_scale=1.0, ref_timbre=None, source_f0_sr=None,
+            source_noise=None,
+        ):
+            if content is not None:
+                start = int(content[0, 0, 0])
+                assert source_noise.shape == (1, f0.shape[1] * self.config.hop_in)
+                self.noise_windows.append((start, source_noise))
             harmonic, _, _ = self.source(
-                f0, vuv, torch.ones_like(vuv), init_turns=init_turns, source_f0_sr=source_f0_sr
+                f0, vuv, torch.ones_like(vuv), init_turns=init_turns,
+                source_f0_sr=source_f0_sr, source_noise=source_noise,
             )
             return harmonic[:, :1]
 
@@ -321,7 +330,7 @@ def test_streamed_harmonics_follow_full_pitch_contour():
     f0 = np.linspace(130, 410, frames, dtype=np.float32)
     f0[[7, 12, 13, 26, 40]] = 0
     vuv = (f0 > 0).astype(np.float32)
-    content = np.zeros((frames, 1), dtype=np.float32)
+    content = np.arange(frames, dtype=np.float32)[:, None]
     for sr in (32000, 44100, 48000):
         model = HarmonicOnly(sr)
         with torch.no_grad():
@@ -331,3 +340,7 @@ def test_streamed_harmonics_follow_full_pitch_contour():
         actual = streamer.stream_full_features(content, f0, vuv, vuv, vuv, sid=0, chunk_frames=8)
         rms_error = np.sqrt(np.mean((actual - expected) ** 2))
         assert rms_error < 1e-4, (sr, rms_error)
+        for (prev_start, prev), (start, current) in zip(model.noise_windows, model.noise_windows[1:]):
+            overlap = prev[:, (start - prev_start) * model.config.hop_in :]
+            torch.testing.assert_close(current[:, : overlap.shape[-1]], overlap, rtol=0, atol=0)
+        assert model.noise_windows[0][1].std().item() > 0.9

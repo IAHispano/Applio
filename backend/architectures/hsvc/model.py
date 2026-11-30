@@ -324,6 +324,7 @@ class HSVCGenerator(nn.Module):
         noise_scale: float = 1.0,
         ref_timbre: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         source_f0_sr: Optional[torch.Tensor] = None,
+        source_noise: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """
         Synthesize 48 kHz waveform from bottleneck content, prosody controls, and speaker ID.
@@ -336,6 +337,7 @@ class HSVCGenerator(nn.Module):
             hf_energy_db (torch.Tensor): 100 Hz >3 kHz energy in dBFS, shape [B, T].
             sid (torch.Tensor): Target speaker IDs, shape [B].
             source_f0_sr: Optional sample-rate oscillator pitch from a context-aware stream window.
+            source_noise: Optional unit-variance white noise shared by overlapping stream windows.
             init_turns (Optional[torch.Tensor]): Initial harmonic phase [B, 1] for streaming.
             noise_scale (float): Scalar multiplier for the aperiodic noise branch (default: 1.0).
             ref_timbre (Optional[Tuple[torch.Tensor, torch.Tensor]]): Optional one-shot timbre
@@ -367,7 +369,8 @@ class HSVCGenerator(nn.Module):
 
         # Generate alias-free source excitations and analyze them in the synthesis STFT domain
         harm_wav, noise_wav, end_turns = self.source_gen(
-            f0_100hz, vuv_conf, g_sil, init_turns=init_turns, source_f0_sr=source_f0_sr
+            f0_100hz, vuv_conf, g_sil,
+            init_turns=init_turns, source_f0_sr=source_f0_sr, source_noise=source_noise,
         )
 
         with torch.amp.autocast(device_type=h.device.type, enabled=False):
@@ -444,6 +447,7 @@ class HSVCGenerator(nn.Module):
         noise_scale: float = 1.0,
         ref_timbre: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
         source_f0_sr: Optional[torch.Tensor] = None,
+        source_noise: Optional[torch.Tensor] = None,
     ):
         """
         Full forward pass from 100 Hz ContentVec and prosody controls to 48 kHz audio.
@@ -456,6 +460,7 @@ class HSVCGenerator(nn.Module):
             hf_energy_db (torch.Tensor): 100 Hz >3 kHz loudness in dBFS, shape [B, T].
             sid (torch.Tensor): Target speaker IDs, shape [B].
             source_f0_sr: Optional sample-rate oscillator pitch from a context-aware stream window.
+            source_noise: Optional unit-variance white noise shared by overlapping stream windows.
             init_turns (Optional[torch.Tensor]): Optional initial streaming phase [B, 1].
             return_bottleneck (bool): If True, also return (z_content, end_turns).
             noise_scale (float): Aperiodic noise branch scaling factor (default: 1.0).
@@ -475,6 +480,7 @@ class HSVCGenerator(nn.Module):
             sid,
             init_turns=init_turns,
             source_f0_sr=source_f0_sr,
+            source_noise=source_noise,
             noise_scale=noise_scale,
             ref_timbre=ref_timbre,
         )

@@ -162,6 +162,7 @@ class BandlimitedSourceGenerator(nn.Module):
         g_sil: torch.Tensor,
         init_turns: Optional[torch.Tensor] = None,
         source_f0_sr: Optional[torch.Tensor] = None,
+        source_noise: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Synthesize 48 kHz harmonic and noise excitation waveforms from 100 Hz control curves.
@@ -171,6 +172,8 @@ class BandlimitedSourceGenerator(nn.Module):
             vuv_conf (torch.Tensor): Voiced/unvoiced confidence in [0, 1], shape [B, T].
             g_sil (torch.Tensor): Smooth silence gate in [0, 1], shape [B, T].
             init_turns (Optional[torch.Tensor]): Initial phase in [0, 1) for streaming continuity, shape [B, 1].
+            source_f0_sr: Optional oscillator frequencies aligned to this window, shape [B, Samples].
+            source_noise: Optional ungated white noise for this window, shape [B, Samples].
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -207,8 +210,10 @@ class BandlimitedSourceGenerator(nn.Module):
         p_scatter = bandlimited_pulse(turns, f0_sr, self.scatter_phases, self.top_hz) * v_gate_sr
         harm_wav = torch.stack([p_aligned, p_scatter], dim=1) * self.sr_gain
 
-        # Strictly energy-gated noise guarantees zero noise injection during digital silence
-        white = torch.randn(B, samples, device=device, dtype=torch.float32) * (0.25 * self.sr_gain) * sil_sr
+        # Gate the shared white noise with this window's silence envelope.
+        if source_noise is None:
+            source_noise = torch.randn(B, samples, device=device, dtype=torch.float32)
+        white = source_noise * (0.25 * self.sr_gain) * sil_sr
         theta = (2.0 * math.pi * turns).float()
         n_cos = white * torch.cos(theta) * v_gate_sr
         n_sin = white * torch.sin(theta) * v_gate_sr
