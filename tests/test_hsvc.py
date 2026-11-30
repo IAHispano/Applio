@@ -93,6 +93,65 @@ def test_silence_gate_and_zero_200hz_comb():
     print(f"  [OK] Silence floor={sil_db:.1f} dBFS | 200 Hz comb={comb_200:+.2f} dB (clean!)")
 
 
+def test_harmonic_source_gain_is_continuous_at_cutoff():
+    from backend.architectures.hsvc.source import bandlimited_pulse
+
+    top_hz = 23760.0
+    cutoff_pitches = top_hz / torch.tensor([16, 32, 48, 96, 192], dtype=torch.float64)
+    f0 = cutoff_pitches[:, None] + torch.tensor([-0.002, 0.002], dtype=torch.float64)
+    # Freeze phase to isolate the gain change as a harmonic leaves the tapered band.
+    turns = torch.full_like(f0, 0.001)
+    waveform = bandlimited_pulse(turns, f0, torch.zeros(1), top_hz)
+    torch.testing.assert_close(waveform[:, 0], waveform[:, 1], atol=1e-4, rtol=0)
+
+
+def test_offline_hsvc_splits_in_a_quiet_region_and_aligns_fullband(monkeypatch):
+    from types import SimpleNamespace
+
+    from backend.infer.pipeline import Pipeline
+
+    sr = 16000
+    narrowband = np.sin(2 * np.pi * 400 * np.arange(3 * sr) / sr)
+    narrowband[int(2.4 * sr) : int(2.6 * sr)] = 0
+    fullband = np.repeat(narrowband, 3)
+    config = SimpleNamespace(device="cpu", x_pad=1, x_query=1, x_center=2, x_max=2)
+    pipeline = Pipeline(48000, config)
+    generator = HSVCGenerator(HSVCConfig())
+    chunks = []
+
+    def capture(model, net_g, sid, audio0, *args, audio_fullband, **kwargs):
+        chunks.append(audio0)
+        assert len(audio_fullband) == 3 * len(audio0)
+        narrow_quiet = abs(audio0.reshape(-1, 160)).max(axis=1) < 0.02
+        full_quiet = abs(audio_fullband.reshape(-1, 480)).max(axis=1) < 0.02
+        np.testing.assert_array_equal(narrow_quiet, full_quiet)
+        return np.zeros(3 * len(audio0), dtype=np.float32)
+
+    monkeypatch.setattr(pipeline, "voice_conversion", capture)
+    pipeline.pipeline(
+        model=None,
+        net_g=generator,
+        sid=0,
+        audio=narrowband,
+        pitch=0,
+        f0_method="rmvpe",
+        file_index="",
+        index_rate=0,
+        pitch_guidance=False,
+        volume_envelope=1,
+        version="v2",
+        protect=0.5,
+        f0_autotune=False,
+        f0_autotune_strength=1,
+        proposed_pitch=False,
+        proposed_pitch_threshold=155,
+        audio_fullband=fullband,
+    )
+    assert len(chunks) == 2
+    split = (len(chunks[0]) - pipeline.t_pad2 - pipeline.window) / sr
+    assert 2.4 <= split <= 2.6
+
+
 def test_streaming_and_fp16_package_autodetect():
     with open("backend/architectures/hsvc/configs/48000_base.json") as f:
         cfg = HSVCConfig.from_dict(json.load(f)["model"])
