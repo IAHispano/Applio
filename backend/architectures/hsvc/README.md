@@ -6,6 +6,16 @@ The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/0036984d3b88e
 
 ---
 
+## Installation and development
+
+Applio installs the [standalone HSVC engine](https://github.com/IAHispano/HSVC) from a pinned GitHub source archive in [`requirements-engine.txt`](../../../requirements-engine.txt). To update an existing checkout, run the engine installer from the Applio directory.
+
+```bash
+python -m pip install -r requirements-engine.txt
+```
+
+The standalone repository owns the generator, feature streamer, losses, training, and packaged configs. Applio owns its UI, offline and live audio integration, and experiment orchestration. The former Applio commands for HSVC inference, training, pretraining, dataset preparation, and checkpoint conversion forward to the package. Develop engine changes in HSVC, then update the archive revision in Applio after validation. For a local engine checkout, install that checkout in the Applio environment with `python -m pip install -e /path/to/HSVC`.
+
 ## Architecture Overview
 
 Instead of upsampling raw waveforms through transposed convolutions (`ConvTranspose1d`), HSVC operates directly in the **harmonic-spectral STFT domain** at 48 kHz (`hop = 240` samples = `5 ms`, `n_fft = 2048`, `win = 960` Hann window):
@@ -34,16 +44,6 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
                                                     │
                                    Silence-Gated 2048-pt iSTFT (48 kHz)
 ```
-
-### Core Modules
-- [`model.py`](model.py) — `HSVCConfig`, `HSVCGenerator`, checkpoint auto-detection (`is_hsvc_checkpoint`), and FP32/FP16 package export/load.
-- [`source.py`](source.py) — `BandlimitedSourceGenerator`: closed-form tapered harmonic pulses and energy-gated glottal-synchronized noise.
-- [`spectral.py`](spectral.py) — ERB/Mel cepstral phase prior (`build_erb_interpolation_matrix`), bounded-lookahead 1D `StreamingConvNeXtFiLMBlock`, 2D `FreqCoordSpectralBlock`, and `NeuralTimbreBank`.
-- [`discriminators.py`](discriminators.py) — `DualDomainDiscriminator` (compact MPD + 3-scale Hann-windowed Multi-Resolution STFT discriminators), utterance-level GRL `UtteranceSpeakerAdversary`, and SpecAugment-hardened `HardenedSpectralSpeakerCritic`.
-- [`losses.py`](losses.py) — `HSVCLoss`: 4-scale MR-STFT spectral convergence + log-magnitude, HF-weighted log-Mel L1, temporal/frequency Mel deltas, 10 ms RMS loudness matching, and explicit silence-floor suppression.
-- [`streaming.py`](streaming.py) — `HSVCStreamer`: overlap-add synthesis from a supplied feature sequence, with shared oscillator phase and white noise across overlapping windows.
-- [`prepare_pretrain.py`](prepare_pretrain.py) — Manifest builder (`<dir>/<speaker>/*` or `<dir>/<domain>/<speaker>/*`) & resumable sharded int8+scale feature extractor for pretraining HSVC on any custom corpus.
-- [`pretrain.py`](pretrain.py) — Full multi-speaker & multilingual HSVC base pretraining pipeline (XLS-R temperature sampling, hinged ContentVec phonetic anchor, cross-speaker swap + GRL, silence augmentation, optional warm-start, FP32/FP16/D export).
 
 ### Key Design Choices
 - **Multi-rate checkpoint adaptation.** One 48 kHz checkpoint supports synthesis at 24, 32, 40, 44.1, and 48 kHz. The FFT grid and frame timing are approximate after rounding, and fidelity varies with the source.
@@ -78,11 +78,11 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
   ```
 - **Zero-Shot Multi-SR Inference CLI:**
   ```bash
-  python -m backend.architectures.hsvc.pipeline --model models/pretraineds/hsvc/hsvc_base_48k.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
+  hsvc infer --model models/pretraineds/hsvc/hsvc_base_48k.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
   ```
 - **Convert Checkpoint to Another Sample Rate / FP16:**
   ```bash
-  python -m backend.lib.tools.hsvc_convert_sr --input models/pretraineds/hsvc/hsvc_base_48k.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
+  hsvc convert-sr --input models/pretraineds/hsvc/hsvc_base_48k.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
 
@@ -104,7 +104,7 @@ You can pretrain a new HSVC base model from scratch (or continue/warm-start from
 Arrange your audio as either `<dataset_dir>/<speaker>/*.flac` or `<dataset_dir>/<domain>/<speaker>/*.flac` (domains starting with `singing` are automatically balanced in the singing pool, and language tags like `speech_es` or `singing_ja` are inferred automatically):
 
 ```bash
-python -m backend.architectures.hsvc.prepare_pretrain \
+hsvc prepare \
   --dataset-dir /path/to/my_corpus \
   --manifest logs/my_pretrain/manifest.json \
   --feat-dir logs/my_pretrain/features \
@@ -115,7 +115,7 @@ python -m backend.architectures.hsvc.prepare_pretrain \
 
 ### 2. Run Multi-Speaker Base Pretraining
 ```bash
-python -m backend.architectures.hsvc.pretrain \
+hsvc pretrain \
   --manifest logs/my_pretrain/manifest.json \
   --feat-dir logs/my_pretrain/features \
   --out-dir logs/my_pretrain/checkpoints \

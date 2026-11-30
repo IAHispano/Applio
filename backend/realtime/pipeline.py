@@ -98,10 +98,11 @@ class RealtimeVoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
-            from backend.architectures.hsvc import HSVCGenerator, is_hsvc_checkpoint
+            from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 
             if is_hsvc_checkpoint(self.cpt):
-                self.net_g, self.speaker_map = HSVCGenerator.from_checkpoint_dict(
+                engine = require_hsvc()
+                self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
                 self.net_g = self.net_g.to(self.dtype).to(self.config.device).eval()
@@ -260,6 +261,7 @@ class Realtime_Pipeline:
                 mel = self.mel_extractor(audio.unsqueeze(0), center=True)
                 hidden = self.mel2hidden(mel)
                 hidden = hidden.squeeze(0)
+                self.last_vuv_conf = hidden.max(dim=1).values
                 f0 = self.decode(hidden, thred=thred)
                 return f0
 
@@ -340,7 +342,9 @@ class Realtime_Pipeline:
         """
 
         if self.f0_method == "rmvpe":
-            f0 = self.f0_model.get_f0(x, filter_radius=0.03)
+            predictor = self.f0_model.model
+            f0 = predictor.infer_from_audio(x, thred=0.03)
+            self.f0_model.last_vuv_conf = predictor.last_vuv_conf
         elif self.f0_method == "fcpe":
             f0 = self.f0_model.model.infer(
                 x.float().to(self.device).unsqueeze(0),
@@ -588,7 +592,7 @@ class Realtime_Pipeline:
                 feats.shape[1] * (1.0 - float(np.float32(return_length / p_len)))
             )
             if is_hsvc:
-                from backend.architectures.hsvc.pipeline import (
+                from hsvc.audio import (
                     clean_hsvc_controls,
                     compute_energy_100hz_torch,
                 )

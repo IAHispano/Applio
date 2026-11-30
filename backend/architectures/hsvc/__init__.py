@@ -1,41 +1,23 @@
-"""HSVC (Harmonic-Spectral Voice Conversion) — Next-Generation 48 kHz Voice Conversion Architecture for Applio."""
+"""Applio boundary for the standalone HSVC engine."""
 
-from backend.architectures.hsvc.discriminators import (
-    DualDomainDiscriminator,
-    HardenedSpectralSpeakerCritic,
-    UtteranceSpeakerAdversary,
-)
-from backend.architectures.hsvc.losses import HSVCLoss, compute_10ms_log_rms
-from backend.architectures.hsvc.model import HSVCConfig, HSVCGenerator, is_hsvc_checkpoint
-from backend.architectures.hsvc.source import BandlimitedSourceGenerator, bandlimited_pulse
-from backend.architectures.hsvc.spectral import (
-    FreqCoordSpectralBlock,
-    NeuralTimbreBank,
-    StreamingConvNeXtFiLMBlock,
-    build_erb_interpolation_matrix,
-)
-from backend.architectures.hsvc.speaker_encoder import (
-    HSVCReferenceEncoder,
-    HSVCReferenceEncoderConfig,
-)
-from backend.architectures.hsvc.streaming import HSVCStreamer
+from importlib import import_module
 
-__all__ = [
-    "BandlimitedSourceGenerator",
-    "DualDomainDiscriminator",
-    "FreqCoordSpectralBlock",
-    "HardenedSpectralSpeakerCritic",
-    "HSVCConfig",
-    "HSVCGenerator",
-    "HSVCLoss",
-    "HSVCReferenceEncoder",
-    "HSVCReferenceEncoderConfig",
-    "HSVCStreamer",
-    "NeuralTimbreBank",
-    "StreamingConvNeXtFiLMBlock",
-    "UtteranceSpeakerAdversary",
-    "bandlimited_pulse",
-    "build_erb_interpolation_matrix",
-    "compute_10ms_log_rms",
-    "is_hsvc_checkpoint",
-]
+
+def is_hsvc_checkpoint(checkpoint):
+    """Detect the checkpoint format before importing the synthesis engine."""
+    return isinstance(checkpoint, dict) and checkpoint.get("architecture") in (
+        "hsvc",
+        "harmonix",
+    )
+
+
+def require_hsvc():
+    try:
+        return import_module("hsvc")
+    except ModuleNotFoundError as error:
+        if error.name != "hsvc":
+            raise
+        raise RuntimeError(
+            "HSVC is missing. Install Applio's engine dependencies with "
+            "python -m pip install -r requirements-engine.txt."
+        ) from error
