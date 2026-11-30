@@ -200,15 +200,22 @@ class VoiceConverter:
         start_time = time.time()
         print(f"Converting audio '{audio_input_path}'...")
 
-        audio = load_audio_infer(
-            audio_input_path,
-            16000,
-            **kwargs,
-        )
+        audio_fullband = None
+        # HSVC uses full-band energy cues alongside the 16 kHz pitch and content features.
+        if self.vocoder == "HSVC" and not kwargs.get("formant_shifting", False):
+            model_sr = self.net_g.config.sample_rate
+            audio_fullband = load_audio_infer(audio_input_path, model_sr, **kwargs)
+            audio = librosa.resample(
+                audio_fullband, orig_sr=model_sr, target_sr=16000, res_type="soxr_vhq"
+            )
+        else:
+            audio = load_audio_infer(audio_input_path, 16000, **kwargs)
         audio_max = np.abs(audio).max() / 0.95
 
         if audio_max > 1:
             audio /= audio_max
+            if audio_fullband is not None:
+                audio_fullband /= audio_max
 
         if not self.hubert_model or embedder_model != self.last_embedder_model:
             self.load_hubert(embedder_model, embedder_model_custom)
@@ -243,6 +250,7 @@ class VoiceConverter:
             f0_autotune_strength=f0_autotune_strength,
             proposed_pitch=proposed_pitch,
             proposed_pitch_threshold=proposed_pitch_threshold,
+            audio_fullband=audio_fullband,
         )
 
         if (

@@ -336,6 +336,7 @@ class Pipeline:
         version,
         protect,
         vuv_conf_in=None,
+        audio_fullband=None,
     ):
         """
         Performs voice conversion on a given audio segment.
@@ -353,6 +354,7 @@ class Pipeline:
             version: Model version (Keep to support old models).
             protect: Protection level for preserving the original pitch.
             vuv_conf_in: Optional continuous 100 Hz voicing confidence tensor for HSVC.
+            audio_fullband: Optional aligned audio segment at the HSVC model sample rate.
         """
         with torch.no_grad():
             pitch_guidance = pitch != None and pitchf != None
@@ -418,8 +420,15 @@ class Pipeline:
                     compute_energy_100hz_torch,
                 )
 
-                wav_16k_t = torch.from_numpy(audio0).float().to(self.device).unsqueeze(0)
-                energy_db, hf_energy_db = compute_energy_100hz_torch(wav_16k_t, self.sample_rate, p_len)
+                control_audio, control_sr = (
+                    (audio_fullband, net_g.config.sample_rate)
+                    if audio_fullband is not None
+                    else (audio0, self.sample_rate)
+                )
+                control_tensor = torch.from_numpy(control_audio).float().to(self.device)
+                energy_db, hf_energy_db = compute_energy_100hz_torch(
+                    control_tensor, control_sr, p_len
+                )
                 f0_in = pitchf[:, :p_len] if pitchf is not None else torch.zeros((1, p_len), device=self.device)
                 if vuv_conf_in is not None:
                     vuv_conf = vuv_conf_in[:, :p_len].float()
@@ -491,6 +500,7 @@ class Pipeline:
         f0_autotune_strength,
         proposed_pitch,
         proposed_pitch_threshold,
+        audio_fullband=None,
     ):
         """
         The main pipeline function for performing voice conversion.
@@ -512,6 +522,7 @@ class Pipeline:
             protect: Protection level for preserving the original pitch.
             hop_length: Hop length for F0 estimation methods.
             f0_autotune: Whether to apply autotune to the F0 contour.
+            audio_fullband: Optional source at the HSVC model sample rate for energy controls.
         """
         if file_index != "" and os.path.exists(file_index) and index_rate > 0:
             try:
@@ -522,22 +533,39 @@ class Pipeline:
                 index = big_npy = None
         else:
             index = big_npy = None
+        from backend.architectures.hsvc import HSVCGenerator
+
+        is_hsvc = isinstance(net_g, HSVCGenerator)
         audio = signal.filtfilt(bh, ah, audio)
         audio_pad = np.pad(audio, (self.window // 2, self.window // 2), mode="reflect")
         opt_ts = []
         if audio_pad.shape[0] > self.t_max:
-            audio_sum = np.zeros_like(audio)
-            for i in range(self.window):
-                audio_sum += audio_pad[i : i - self.window]
-            for t in range(self.t_center, audio.shape[0], self.t_center):
-                opt_ts.append(
-                    t
-                    - self.t_query
-                    + np.where(
-                        np.abs(audio_sum[t - self.t_query : t + self.t_query])
-                        == np.abs(audio_sum[t - self.t_query : t + self.t_query]).min()
-                    )[0][0]
-                )
+            if is_hsvc:
+                # A sum of signed samples can cancel on a loud vowel. Choose a quiet
+                # region on the 10 ms grid, covering both sides of the crossfade.
+                frame_count = len(audio) // self.window
+                frames = audio[: frame_count * self.window].reshape(-1, self.window)
+                seam_power = np.convolve(np.mean(frames**2, axis=1), np.ones(5), mode="same")
+                query_frames = self.t_query // self.window
+                center_frames = self.t_center // self.window
+                for center in range(center_frames, frame_count, center_frames):
+                    start = center - query_frames
+                    stop = center + query_frames
+                    split = start + np.argmin(seam_power[start:stop])
+                    opt_ts.append(int(split) * self.window)
+            else:
+                audio_sum = np.zeros_like(audio)
+                for i in range(self.window):
+                    audio_sum += audio_pad[i : i - self.window]
+                for t in range(self.t_center, audio.shape[0], self.t_center):
+                    opt_ts.append(
+                        t
+                        - self.t_query
+                        + np.where(
+                            np.abs(audio_sum[t - self.t_query : t + self.t_query])
+                            == np.abs(audio_sum[t - self.t_query : t + self.t_query]).min()
+                        )[0][0]
+                    )
         s = 0
         audio_opt = []
         t = None
@@ -569,12 +597,34 @@ class Pipeline:
                 vuv_conf_full = torch.tensor(
                     vuv_arr, dtype=torch.float32, device=self.device
                 ).unsqueeze(0)
-        from backend.architectures.hsvc import HSVCGenerator
-
-        is_hsvc = isinstance(net_g, HSVCGenerator)
+        fullband_pad = None
+        fullband_hop = 0
+        if is_hsvc and audio_fullband is not None:
+            fullband_hop = net_g.config.hop_in
+            # Match the 16 kHz reflection and slice points on the shared 100 Hz grid.
+            pad_samples = (self.t_pad // self.window) * fullband_hop
+            sos = signal.butter(
+                FILTER_ORDER,
+                CUTOFF_FREQUENCY,
+                btype="high",
+                fs=net_g.config.sample_rate,
+                output="sos",
+            )
+            fullband_pad = np.pad(
+                signal.sosfiltfilt(sos, audio_fullband),
+                (pad_samples, pad_samples),
+                mode="reflect",
+            )
         xfade = min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr)) if (is_hsvc and len(opt_ts) > 0) else 0
         for t in opt_ts:
             t = t // self.window * self.window
+            chunk_fullband = None
+            if fullband_pad is not None:
+                start_frame = s // self.window
+                end_frame = (t + self.t_pad2 + self.window) // self.window
+                chunk_fullband = fullband_pad[
+                    start_frame * fullband_hop : end_frame * fullband_hop
+                ]
             if pitch_guidance:
                 chunk_wav = self.voice_conversion(
                     model,
@@ -593,6 +643,7 @@ class Pipeline:
                         if vuv_conf_full is not None
                         else None
                     ),
+                    audio_fullband=chunk_fullband,
                 )
             else:
                 chunk_wav = self.voice_conversion(
@@ -607,10 +658,16 @@ class Pipeline:
                     index_rate,
                     version,
                     protect,
+                    audio_fullband=chunk_fullband,
                 )
             end_trim = self.t_pad_tgt - xfade
             audio_opt.append(chunk_wav[self.t_pad_tgt : len(chunk_wav) - end_trim])
             s = t
+        tail_fullband = (
+            fullband_pad[(s // self.window) * fullband_hop :]
+            if fullband_pad is not None
+            else None
+        )
         if pitch_guidance:
             tail_wav = self.voice_conversion(
                 model,
@@ -629,6 +686,7 @@ class Pipeline:
                     if vuv_conf_full is not None
                     else None
                 ),
+                audio_fullband=tail_fullband,
             )
         else:
             tail_wav = self.voice_conversion(
@@ -643,6 +701,7 @@ class Pipeline:
                 index_rate,
                 version,
                 protect,
+                audio_fullband=tail_fullband,
             )
         audio_opt.append(tail_wav[self.t_pad_tgt : -self.t_pad_tgt])
         if xfade > 0 and len(audio_opt) > 1:

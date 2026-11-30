@@ -110,7 +110,9 @@ def bandlimited_pulse(
         + 0.25 * _cosine_sum(x - slope, base_ph - offset, fade_first, top)
     )
     raw = (_cosine_sum(x, base_ph, first.expand_as(flat), flat) + faded).sum(dim=1)
-    n_harm = torch.floor(top_hz / f0.clamp_min(35.0)).clamp_min(1.0)
+    # Keep the gain continuous when a tapered harmonic crosses the cutoff.
+    # The half-harmonic offset approximates the mean of the previous floor.
+    n_harm = (top_hz / f0_u.squeeze(1) - 0.5).clamp_min(1.0)
     return raw * torch.rsqrt(0.5 * n_harm) * 0.25
 
 
