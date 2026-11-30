@@ -261,6 +261,7 @@ class Realtime_Pipeline:
                 mel = self.mel_extractor(audio.unsqueeze(0), center=True)
                 hidden = self.mel2hidden(mel)
                 hidden = hidden.squeeze(0)
+                self.last_vuv_conf = hidden.max(dim=1).values
                 f0 = self.decode(hidden, thred=thred)
                 return f0
 
@@ -341,7 +342,9 @@ class Realtime_Pipeline:
         """
 
         if self.f0_method == "rmvpe":
-            f0 = self.f0_model.get_f0(x, filter_radius=0.03)
+            predictor = self.f0_model.model
+            f0 = predictor.infer_from_audio(x, thred=0.03)
+            self.f0_model.last_vuv_conf = predictor.last_vuv_conf
         elif self.f0_method == "fcpe":
             f0 = self.f0_model.model.infer(
                 x.float().to(self.device).unsqueeze(0),
