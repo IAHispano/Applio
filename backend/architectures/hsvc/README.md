@@ -2,6 +2,8 @@
 
 **HSVC** (*Harmonic-Spectral Voice Conversion*) is Applio's native 48 kHz voice conversion architecture designed as a modern, real-time-capable counterpart to classic RVC v2 (both architectures remain available side-by-side in training, and inference/realtime auto-detect checkpoints automatically).
 
+The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/0036984d3b88e990b7a522e5427b51afb442d912/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, and limitations.
+
 ---
 
 ## Architecture Overview
@@ -17,17 +19,17 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
                                      │   Neural Timbre Memory Bank │  (16 phoneme/register prototypes/spk)
                                      └──────────────┬──────────────┘
                                                     │
-                     100 Hz Bounded-Lookahead ConvNeXt-FiLM Backbone (8 blocks, 20 ms lookahead)
+                     100 Hz ConvNeXt-FiLM Backbone (8 blocks, 20 ms convolution right context)
                                                     │
-                     200 Hz Sub-Frame ConvNeXt-FiLM Refiner (4 blocks, 5 ms lookahead)
+                     200 Hz Sub-Frame ConvNeXt-FiLM Refiner (4 blocks, 5 ms convolution right context)
                                                     │
              ┌──────────────────────────────────────┴──────────────────────────────────────┐
              ▼                                                                             ▼
-   Bandlimited Alias-Free Source                                             FreqCoord 2D Spectral Refiner
+   Raised-Cosine Harmonic Source                                             FreqCoord 2D Spectral Refiner
   • Aligned + golden-ratio phase-scattered pulses                           • 128-bin ERB + log/lin freq coords
-  • Strictly energy-gated glottal-sync noise                                • 4 × 2D ConvNeXt-GLU FiLM blocks
+  • Energy-gated glottal-sync noise                                • 4 × 2D ConvNeXt-GLU FiLM blocks
              │                                                                             │
-             └─────────────────────────► 256-Band ERB Minimum-Phase ◄──────────────────────┘
+             └─────────────────────────► 256-Band Cepstral Phase Prior ◄──────────────────────┘
                                           Complex Harmonic & Noise Filtering
                                                     │
                                    Silence-Gated 2048-pt iSTFT (48 kHz)
@@ -35,19 +37,19 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 
 ### Core Modules
 - [`model.py`](model.py) — `HSVCConfig`, `HSVCGenerator`, checkpoint auto-detection (`is_hsvc_checkpoint`), and FP32/FP16 package export/load.
-- [`source.py`](source.py) — `BandlimitedSourceGenerator`: closed-form alias-free raised-cosine-tapered harmonic pulses (`aligned` + 7-class golden-ratio `scattered`) and strictly energy-gated glottal-synchronized noise (`-240 dBFS` pure digital silence floor).
-- [`spectral.py`](spectral.py) — ERB/Mel minimum-phase Hilbert cepstral basis (`build_erb_interpolation_matrix`), bounded-lookahead 1D `StreamingConvNeXtFiLMBlock`, 2D `FreqCoordSpectralBlock`, and `NeuralTimbreBank`.
+- [`source.py`](source.py) — `BandlimitedSourceGenerator`: closed-form tapered harmonic pulses and energy-gated glottal-synchronized noise.
+- [`spectral.py`](spectral.py) — ERB/Mel cepstral phase prior (`build_erb_interpolation_matrix`), bounded-lookahead 1D `StreamingConvNeXtFiLMBlock`, 2D `FreqCoordSpectralBlock`, and `NeuralTimbreBank`.
 - [`discriminators.py`](discriminators.py) — `DualDomainDiscriminator` (compact MPD + 3-scale Hann-windowed Multi-Resolution STFT discriminators), utterance-level GRL `UtteranceSpeakerAdversary`, and SpecAugment-hardened `HardenedSpectralSpeakerCritic`.
 - [`losses.py`](losses.py) — `HSVCLoss`: 4-scale MR-STFT spectral convergence + log-magnitude, HF-weighted log-Mel L1, temporal/frequency Mel deltas, 10 ms RMS loudness matching, and explicit silence-floor suppression.
-- [`streaming.py`](streaming.py) — `HSVCStreamer`: bounded-context, phase-continuous overlap-add streaming wrapper.
+- [`streaming.py`](streaming.py) — `HSVCStreamer`: overlap-add synthesis from a supplied feature sequence, with shared oscillator phase and white noise across overlapping windows.
 - [`prepare_pretrain.py`](prepare_pretrain.py) — Manifest builder (`<dir>/<speaker>/*` or `<dir>/<domain>/<speaker>/*`) & resumable sharded int8+scale feature extractor for pretraining HSVC on any custom corpus.
 - [`pretrain.py`](pretrain.py) — Full multi-speaker & multilingual HSVC base pretraining pipeline (XLS-R temperature sampling, hinged ContentVec phonetic anchor, cross-speaker swap + GRL, silence augmentation, optional warm-start, FP32/FP16/D export).
 
 ### Key Design Choices
-- **Single Universal Pretrained Across Sample Rates (`24k / 32k / 40k / 44.1k / 48k`)**: Unlike HiFi-GAN's fixed-stride transposed convolutions, HSVC operates at constant `100 Hz / 200 Hz` frame rates and constant `23.4375 Hz` FFT bin spacing (`n_fft_dec = 2 * round(2048 * sr / 48000 / 2)`), slicing the 48 kHz physical-Hz ERB & minimum-phase filter basis and applying `sqrt(sr / 48000)` source density normalization. One `hsvc_base_48k.pth` adapts zero-shot (within `±0.07 dB` RMS) and fine-tunes natively at **32 kHz, 40 kHz, 44.1 kHz, or 48 kHz** via `model.adapt_sample_rate(target_sr)` — no separate per-sample-rate pretrains required.
-- **Zero transposed convolutions & zero unmodulated STFT residuals (`use_spec_res=False`)**: eliminates HiFi-GAN checkerboard aliasing and prevents stationary `200 Hz` (`sr / hop_dec`) STFT comb lines.
-- **Strict energy-gated excitation**: silence frames drop cleanly below `-108` to `-120 dBFS` in live realtime streaming without needing aggressive noise gates.
-- **Frozen GRL-purified bottleneck on fine-tuning**: keeps cross-speaker disentanglement intact during single-speaker fine-tuning while adapting timbre in ~1.9–2.0× less time and ~1.4 GB less VRAM than RVC v2.
+- **Multi-rate checkpoint adaptation.** One 48 kHz checkpoint supports synthesis at 24, 32, 40, 44.1, and 48 kHz. The FFT grid and frame timing are approximate after rounding, and fidelity varies with the source.
+- **Quiet pauses.** The released checkpoint uses energy gating and disables additive STFT residuals. The offline benchmark reports a floor of -240 dBFS when RMS falls below its measurement threshold.
+- **Streaming context.** The 2D normalization uses statistics from the whole synthesis window. Feature streaming and Applio's live VoiceChanger callback use separate paths.
+- **Single-speaker fine-tuning.** The content bottleneck is frozen while the timbre bank and backbone adapt. The report's three-track RVC comparison used the earlier 100k-step HSVC checkpoint.
 - **Drop-in Applio compatibility**: works with Applio's existing ContentVec embedder, RMVPE / FCPE / SwiftF0 pitch extractors, FAISS `.index` retrieval, WebUI Inference, and live Realtime `VoiceChanger`.
 
 ---
@@ -56,9 +58,9 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 
 | Property | Value |
 |---|---|
-| **Architecture / Version** | `hsvc` (`v2`), `48000 Hz` universal (`24k / 32k / 40k / 44.1k / 48k`), ContentVec (768-d), `use_spec_res=False` |
+| **Architecture / Version** | `hsvc` (`v2`), `48000 Hz` base (`24k / 32k / 40k / 44.1k / 48k`), ContentVec (768-d), `use_spec_res=False` |
 | **Parameters** | Generator `21.33M` (`18.46M` core + `661`-slot timbre bank · `82 MB` FP32 / `41 MB` FP16) · Discriminator `10.99M` (`42 MB`) |
-| **Pretraining Corpus** | [`blaise-tk/hsvc-48k-flac-756h`](https://huggingface.co/datasets/blaise-tk/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,463` clips) across `597` speakers & singers in `15` languages (`22` strictly disjoint unseen holdout speakers) |
+| **Pretraining Corpus** | [`blaise-tk/hsvc-48k-flac-756h`](https://huggingface.co/datasets/blaise-tk/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,485` clips) across `597` speakers & singers in `15` languages (`22` held-out source speaker IDs) |
 | **Training Schedule** | `156,000 steps` (`batch_size=12`, XLS-R temperature sampling `α=0.5`, `75%` speech / `25%` singing, hinged ContentVec phonetic anchor `0.84`, `GRL=0.25`, + `6k`-step voiced-masked full-band & unshifted low-F0 polish) |
 | **Expected Local Path** | `models/pretraineds/hsvc/hsvc_base_48k.pth` & `hsvc_base_48k_d.pth` |
 | **HuggingFace Release / Dev** | `HSVC-Base-48k_v2_21M` (`https://huggingface.co/IAHispano/Applio/resolve/main/Resources/hsvc/`, override via `APPLIO_HSVC_PRETRAIN_URL`) |
