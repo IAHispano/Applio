@@ -8,6 +8,33 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
+def clean_source_f0(f0_100hz: torch.Tensor) -> torch.Tensor:
+    """Fill unvoiced frames for phase integration while preserving voiced boundaries."""
+    voiced_bool = f0_100hz > 1.0
+    f0_val = f0_100hz.clamp(35.0, 2400.0)
+    # Hold adjacent voiced F0 across unvoiced transitions so linear upsampling never sweeps
+    # through an artificial 150 Hz pitch jump during voicing onsets and offsets.
+    f0_clean = torch.where(voiced_bool, f0_val, torch.full_like(f0_val, 150.0))
+    if f0_100hz.shape[1] > 1:
+        next_v = F.pad(voiced_bool[:, 1:], (0, 1), value=False)
+        next_f0 = F.pad(f0_val[:, 1:], (0, 1), value=150.0)
+        prev_v = F.pad(voiced_bool[:, :-1], (1, 0), value=False)
+        prev_f0 = F.pad(f0_val[:, :-1], (1, 0), value=150.0)
+        both_adj = (~voiced_bool) & prev_v & next_v
+        only_next = (~voiced_bool) & (~prev_v) & next_v
+        only_prev = (~voiced_bool) & prev_v & (~next_v)
+        f0_clean = torch.where(both_adj, 0.5 * (prev_f0 + next_f0), f0_clean)
+        f0_clean = torch.where(only_next, next_f0, f0_clean)
+        f0_clean = torch.where(only_prev, prev_f0, f0_clean)
+    return f0_clean
+
+
+def upsample_source_f0(clean_f0: torch.Tensor, hop: int) -> torch.Tensor:
+    return F.interpolate(
+        clean_f0.unsqueeze(1), scale_factor=hop, mode="linear", align_corners=False
+    ).squeeze(1)
+
+
 def _cosine_sum(
     x: torch.Tensor, phase: torch.Tensor, first: torch.Tensor, last: torch.Tensor
 ) -> torch.Tensor:
@@ -134,6 +161,8 @@ class BandlimitedSourceGenerator(nn.Module):
         vuv_conf: torch.Tensor,
         g_sil: torch.Tensor,
         init_turns: Optional[torch.Tensor] = None,
+        source_f0_sr: Optional[torch.Tensor] = None,
+        source_noise: Optional[torch.Tensor] = None,
     ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """
         Synthesize 48 kHz harmonic and noise excitation waveforms from 100 Hz control curves.
@@ -143,6 +172,8 @@ class BandlimitedSourceGenerator(nn.Module):
             vuv_conf (torch.Tensor): Voiced/unvoiced confidence in [0, 1], shape [B, T].
             g_sil (torch.Tensor): Smooth silence gate in [0, 1], shape [B, T].
             init_turns (Optional[torch.Tensor]): Initial phase in [0, 1) for streaming continuity, shape [B, 1].
+            source_f0_sr: Optional oscillator frequencies aligned to this window, shape [B, Samples].
+            source_noise: Optional ungated white noise for this window, shape [B, Samples].
 
         Returns:
             Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -155,27 +186,10 @@ class BandlimitedSourceGenerator(nn.Module):
         device = f0_100hz.device
 
         # Clean F0 contour and upsample control curves linearly to audio sample rate
-        voiced_bool = f0_100hz > 1.0
-        voiced = voiced_bool.float()
-        f0_val = f0_100hz.clamp(35.0, 2400.0)
-        # Hold adjacent voiced F0 across unvoiced transitions so linear upsampling never sweeps
-        # through an artificial 150 Hz pitch jump during voicing onsets and offsets.
-        f0_clean = torch.where(voiced_bool, f0_val, torch.full_like(f0_val, 150.0))
-        if T > 1:
-            next_v = F.pad(voiced_bool[:, 1:], (0, 1), value=False)
-            next_f0 = F.pad(f0_val[:, 1:], (0, 1), value=150.0)
-            prev_v = F.pad(voiced_bool[:, :-1], (1, 0), value=False)
-            prev_f0 = F.pad(f0_val[:, :-1], (1, 0), value=150.0)
-            both_adj = (~voiced_bool) & prev_v & next_v
-            only_next = (~voiced_bool) & (~prev_v) & next_v
-            only_prev = (~voiced_bool) & prev_v & (~next_v)
-            f0_clean = torch.where(both_adj, 0.5 * (prev_f0 + next_f0), f0_clean)
-            f0_clean = torch.where(only_next, next_f0, f0_clean)
-            f0_clean = torch.where(only_prev, prev_f0, f0_clean)
-
-        f0_sr = F.interpolate(
-            f0_clean.unsqueeze(1), size=samples, mode="linear", align_corners=False
-        ).squeeze(1)
+        voiced = (f0_100hz > 1.0).float()
+        if source_f0_sr is None:
+            source_f0_sr = upsample_source_f0(clean_source_f0(f0_100hz), self.hop_in)
+        f0_sr = source_f0_sr
         v_gate_100 = voiced * (0.35 + 0.65 * vuv_conf.clamp(0.0, 1.0)) * g_sil
         v_gate_sr = F.interpolate(
             v_gate_100.unsqueeze(1), size=samples, mode="linear", align_corners=False
@@ -196,8 +210,10 @@ class BandlimitedSourceGenerator(nn.Module):
         p_scatter = bandlimited_pulse(turns, f0_sr, self.scatter_phases, self.top_hz) * v_gate_sr
         harm_wav = torch.stack([p_aligned, p_scatter], dim=1) * self.sr_gain
 
-        # Strictly energy-gated noise guarantees zero noise injection during digital silence
-        white = torch.randn(B, samples, device=device, dtype=torch.float32) * (0.25 * self.sr_gain) * sil_sr
+        # Gate the shared white noise with this window's silence envelope.
+        if source_noise is None:
+            source_noise = torch.randn(B, samples, device=device, dtype=torch.float32)
+        white = source_noise * (0.25 * self.sr_gain) * sil_sr
         theta = (2.0 * math.pi * turns).float()
         n_cos = white * torch.cos(theta) * v_gate_sr
         n_sin = white * torch.sin(theta) * v_gate_sr

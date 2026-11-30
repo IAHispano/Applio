@@ -6,15 +6,16 @@ import numpy as np
 import torch
 
 from backend.architectures.hsvc.model import HSVCGenerator
+from backend.architectures.hsvc.source import clean_source_f0, upsample_source_f0
 
 
 class HSVCStreamer:
     """
     Bounded-context, phase-continuous overlap-add streaming wrapper for HSVCGenerator.
 
-    Maintains exact harmonic phase continuity across chunk boundaries via ``init_turns``
-    and applies a short raised-cosine crossfade over ``crossfade_samples`` to prevent
-    seam discontinuities during real-time GPU or CPU execution.
+    Keeps harmonic phase and white-noise excitation aligned in overlapping windows.
+    Applies a short raised-cosine crossfade to blend the remaining differences from
+    bounded context.
 
     Args:
         model (HSVCGenerator): Loaded HSVC generator in eval mode.
@@ -89,14 +90,10 @@ class HSVCStreamer:
         e_all = torch.from_numpy(energy_db.astype(np.float32)).unsqueeze(0).to(self.device)
         hf_all = torch.from_numpy(hf_energy_db.astype(np.float32)).unsqueeze(0).to(self.device)
 
-        # Precompute continuous cumulative phase in float64 for exact chunk alignment
-        f0_clean = np.where(f0_100hz > 1.0, np.clip(f0_100hz, 35.0, 2400.0), 150.0)
-        f0_sr = np.interp(
-            np.linspace(0, T - 1, T * self.hop_in, dtype=np.float64),
-            np.arange(T, dtype=np.float64),
-            f0_clean.astype(np.float64),
-        )
-        cum_turns = np.cumsum(f0_sr / float(self.sample_rate))
+        clean_f0 = clean_source_f0(f0_all)
+        init_turns = f0_all.new_zeros((1, 1), dtype=torch.float64)
+        source_noise = f0_all.new_empty((1, 0))
+        noise_start = 0
 
         out_chunks = []
         prev_tail = None
@@ -107,8 +104,22 @@ class HSVCStreamer:
             win_start = max(0, pos - self.context_frames)
             win_end = min(T, chunk_end + self.lookahead_frames + extra_tail_frames)
 
-            init_t = float(cum_turns[win_start * self.hop_in - 1] % 1.0) if win_start > 0 else 0.0
-            init_turns = torch.tensor([[init_t]], dtype=torch.float64, device=self.device)
+            # Include adjacent frame centers so interpolation agrees in overlapping windows.
+            halo_start = max(0, win_start - 1)
+            halo_end = min(T, win_end + 1)
+            pitch = upsample_source_f0(clean_f0[:, halo_start:halo_end], self.hop_in)
+            offset = (win_start - halo_start) * self.hop_in
+            window_samples = (win_end - win_start) * self.hop_in
+            source_f0_sr = pitch[:, offset : offset + window_samples]
+
+            # Keep one noise timeline for overlapping windows. Draw only the
+            # samples that enter the window, including its future context.
+            source_noise = source_noise[:, (win_start - noise_start) * self.hop_in :]
+            new_samples = window_samples - source_noise.shape[-1]
+            if new_samples:
+                new_noise = torch.randn(1, new_samples, dtype=torch.float32, device=self.device)
+                source_noise = torch.cat((source_noise, new_noise), dim=-1)
+            noise_start = win_start
 
             wav_win = self.model(
                 c_all[:, win_start:win_end],
@@ -118,9 +129,17 @@ class HSVCStreamer:
                 hf_all[:, win_start:win_end],
                 sid_t,
                 init_turns=init_turns,
+                source_f0_sr=source_f0_sr,
+                source_noise=source_noise,
                 noise_scale=noise_scale,
                 ref_timbre=ref_timbre,
             )[0, 0].cpu().float().numpy()
+
+            next_start = max(0, chunk_end - self.context_frames)
+            advance = (next_start - win_start) * self.hop_in
+            if advance:
+                cycles = source_f0_sr[:, :advance].sum(dim=1, keepdim=True, dtype=torch.float64)
+                init_turns = (init_turns + cycles / self.sample_rate).remainder(1.0)
 
             local_start = (pos - win_start) * self.hop_in
             local_end = (chunk_end - win_start) * self.hop_in
