@@ -172,14 +172,16 @@ class Pipeline:
     voice conversion using a model, and post-processing.
     """
 
-    def __init__(self, tgt_sr, config):
+    def __init__(self, tgt_sr, config, *, is_hsvc=False):
         """
         Initializes the Pipeline class with target sampling rate and configuration parameters.
 
         Args:
             tgt_sr: The target sampling rate for the output audio.
             config: A configuration object containing various parameters for the pipeline.
+            is_hsvc: Whether to use the HSVC conditioning and synthesis path.
         """
+        self.is_hsvc = is_hsvc
         self.x_pad = config.x_pad
         self.x_query = config.x_query
         self.x_center = config.x_center
@@ -377,9 +379,7 @@ class Pipeline:
                     feats, index, big_npy, index_rate
                 )
             # feature upsampling (HSVC uses linear interpolation to exact frame count to avoid 20ms staircase & chunk-seam truncation)
-            from backend.architectures.hsvc import HSVCGenerator
-
-            is_hsvc = isinstance(net_g, HSVCGenerator)
+            is_hsvc = self.is_hsvc
             if is_hsvc:
                 p_len = audio0.shape[0] // self.window
                 if pitch_guidance:
@@ -415,7 +415,7 @@ class Pipeline:
             else:
                 pitch, pitchf = None, None
             if is_hsvc:
-                from backend.architectures.hsvc.pipeline import (
+                from hsvc.audio import (
                     clean_hsvc_controls,
                     compute_energy_100hz_torch,
                 )
@@ -533,9 +533,7 @@ class Pipeline:
                 index = big_npy = None
         else:
             index = big_npy = None
-        from backend.architectures.hsvc import HSVCGenerator
-
-        is_hsvc = isinstance(net_g, HSVCGenerator)
+        is_hsvc = self.is_hsvc
         audio = signal.filtfilt(bh, ah, audio)
         audio_pad = np.pad(audio, (self.window // 2, self.window // 2), mode="reflect")
         opt_ts = []

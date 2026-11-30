@@ -94,12 +94,17 @@ class HSVCRunner(VCModelRunner):
         self.pipe = None
 
     def setup(self):
-        from backend.architectures.hsvc.pipeline import HSVCPipeline
+        from backend.architectures.hsvc import require_hsvc
 
-        self.pipe = HSVCPipeline(
+        engine = require_hsvc()
+        embedder = self.cfg.get("embedder", "contentvec")
+        local_contentvec = os.path.join("models", "embedders", "contentvec")
+        if embedder == "contentvec" and os.path.isdir(local_contentvec):
+            embedder = local_contentvec
+        self.pipe = engine.HSVCPipeline(
             model_path=self.cfg["model_path"],
             device=self.device,
-            embedder_name=self.cfg.get("embedder", "contentvec"),
+            embedder_name=embedder,
             rmvpe_path=self.cfg.get("rmvpe_path", "models/predictors/rmvpe.pt"),
             index_path=self.cfg.get("index_path"),
             target_sr=self.cfg.get("target_sr"),

@@ -98,10 +98,11 @@ class RealtimeVoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
-            from backend.architectures.hsvc import HSVCGenerator, is_hsvc_checkpoint
+            from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 
             if is_hsvc_checkpoint(self.cpt):
-                self.net_g, self.speaker_map = HSVCGenerator.from_checkpoint_dict(
+                engine = require_hsvc()
+                self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
                 self.net_g = self.net_g.to(self.dtype).to(self.config.device).eval()
@@ -588,7 +589,7 @@ class Realtime_Pipeline:
                 feats.shape[1] * (1.0 - float(np.float32(return_length / p_len)))
             )
             if is_hsvc:
-                from backend.architectures.hsvc.pipeline import (
+                from hsvc.audio import (
                     clean_hsvc_controls,
                     compute_energy_100hz_torch,
                 )

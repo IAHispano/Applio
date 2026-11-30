@@ -504,10 +504,11 @@ class VoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
-            from backend.architectures.hsvc import HSVCGenerator, is_hsvc_checkpoint
+            from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 
             if is_hsvc_checkpoint(self.cpt):
-                self.net_g, self.speaker_map = HSVCGenerator.from_checkpoint_dict(
+                engine = require_hsvc()
+                self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
                 self.tgt_sr = self.net_g.config.sample_rate
@@ -581,7 +582,7 @@ class VoiceConverter:
         Sets up the voice conversion pipeline instance based on the target sampling rate and configuration.
         """
         if self.cpt is not None:
-            self.vc = VC(self.tgt_sr, self.config)
+            self.vc = VC(self.tgt_sr, self.config, is_hsvc=self.vocoder == "HSVC")
             # self.n_spk = self.cpt["config"][-3]
 
 

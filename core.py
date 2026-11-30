@@ -530,6 +530,9 @@ def run_train_script(
     architecture: str = "RVC",
 ):
     if str(architecture).upper() == "HSVC" or str(vocoder).upper() == "HSVC":
+        from backend.architectures.hsvc import require_hsvc
+
+        require_hsvc()
         sr_int = int(sample_rate)
         if sr_int < 16000 or sr_int > 48000:
             raise ValueError(
@@ -559,13 +562,11 @@ def run_train_script(
         else:
             pg, pd = "", ""
 
-        hsvc_train_path = os.path.join(
-            current_script_directory, "backend", "architectures", "hsvc", "train.py"
-        )
         exp_dir = os.path.join(logs_path, model_name)
         command = [
             python,
-            hsvc_train_path,
+            "-m",
+            "hsvc.train",
             "--exp-dir", exp_dir,
             "--model-name", str(model_name),
             "--sample-rate", str(sr_int),

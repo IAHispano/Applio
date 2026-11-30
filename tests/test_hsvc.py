@@ -12,8 +12,7 @@ import numpy as np
 import torch
 from scipy.ndimage import uniform_filter1d
 
-from backend.architectures.hsvc.pipeline import compute_energy_100hz_torch
-from backend.architectures.hsvc import (
+from hsvc import (
     DualDomainDiscriminator,
     HardenedSpectralSpeakerCritic,
     HSVCConfig,
@@ -24,6 +23,8 @@ from backend.architectures.hsvc import (
     HSVCStreamer,
     UtteranceSpeakerAdversary,
     is_hsvc_checkpoint,
+    compute_energy_100hz_torch,
+    get_config_path,
 )
 
 
@@ -43,7 +44,8 @@ def measure_stationary_comb_db(wav: np.ndarray, sr: int = 48000, comb_hz: float 
 
 
 def test_shapes_and_configs():
-    for cfg_path in ("backend/architectures/hsvc/configs/48000.json", "backend/architectures/hsvc/configs/48000_base.json"):
+    for config in ("48000", "48000_base"):
+        cfg_path = get_config_path(config)
         with open(cfg_path) as f:
             cfg = HSVCConfig.from_dict(json.load(f)["model"])
         assert cfg.use_spec_res is False, f"{cfg_path} must disable unmodulated spec_res!"
@@ -65,7 +67,7 @@ def test_shapes_and_configs():
 
 def test_silence_gate_and_zero_200hz_comb():
     torch.manual_seed(42)
-    with open("backend/architectures/hsvc/configs/48000_base.json") as f:
+    with open(get_config_path()) as f:
         cfg = HSVCConfig.from_dict(json.load(f)["model"])
     G = HSVCGenerator(cfg).eval()
     T = 300
@@ -94,7 +96,7 @@ def test_silence_gate_and_zero_200hz_comb():
 
 
 def test_harmonic_source_gain_is_continuous_at_cutoff():
-    from backend.architectures.hsvc.source import bandlimited_pulse
+    from hsvc.source import bandlimited_pulse
 
     top_hz = 23760.0
     cutoff_pitches = top_hz / torch.tensor([16, 32, 48, 96, 192], dtype=torch.float64)
@@ -115,7 +117,7 @@ def test_offline_hsvc_splits_in_a_quiet_region_and_aligns_fullband(monkeypatch):
     narrowband[int(2.4 * sr) : int(2.6 * sr)] = 0
     fullband = np.repeat(narrowband, 3)
     config = SimpleNamespace(device="cpu", x_pad=1, x_query=1, x_center=2, x_max=2)
-    pipeline = Pipeline(48000, config)
+    pipeline = Pipeline(48000, config, is_hsvc=True)
     generator = HSVCGenerator(HSVCConfig())
     chunks = []
 
@@ -153,7 +155,7 @@ def test_offline_hsvc_splits_in_a_quiet_region_and_aligns_fullband(monkeypatch):
 
 
 def test_streaming_and_fp16_package_autodetect():
-    with open("backend/architectures/hsvc/configs/48000_base.json") as f:
+    with open(get_config_path()) as f:
         cfg = HSVCConfig.from_dict(json.load(f)["model"])
     G = HSVCGenerator(cfg).eval()
     T = 80
@@ -206,7 +208,7 @@ def test_training_modules_and_torch_energy():
 
 
 def test_multi_sample_rate_adaptation():
-    with open("backend/architectures/hsvc/configs/48000_base.json") as f:
+    with open(get_config_path()) as f:
         cfg = HSVCConfig.from_dict(json.load(f)["model"])
     G = HSVCGenerator(cfg).eval()
     B, T = 1, 40
@@ -234,7 +236,7 @@ def test_multi_sample_rate_adaptation():
 
 
 def test_oneshot_reference_encoder():
-    with open("backend/architectures/hsvc/configs/48000_base.json") as f:
+    with open(get_config_path()) as f:
         cfg = HSVCConfig.from_dict(json.load(f)["model"])
     G = HSVCGenerator(cfg).eval()
     enc = HSVCReferenceEncoder(
@@ -302,7 +304,7 @@ def test_streamed_source_keeps_pitch_and_noise_aligned():
     """Isolate the excitation so neural context cannot mask alignment errors."""
     from types import SimpleNamespace
 
-    from backend.architectures.hsvc.source import BandlimitedSourceGenerator
+    from hsvc.source import BandlimitedSourceGenerator
 
     class HarmonicOnly(torch.nn.Module):
         def __init__(self, sr):
