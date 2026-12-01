@@ -217,6 +217,30 @@ class VoiceConverter:
             if audio_fullband is not None:
                 audio_fullband /= audio_max
 
+        if self.vocoder == "HSVC":
+            expected_embedder = (
+                self.cpt.get("embedder_model", "contentvec")
+                if isinstance(self.cpt, dict)
+                else "contentvec"
+            )
+            if expected_embedder and embedder_model != expected_embedder:
+                print(
+                    f"[Warning] HSVC checkpoint expects embedder '{expected_embedder}', "
+                    f"but '{embedder_model}' was selected; mismatched embedders can cause garbled output."
+                )
+            max_spk = int(self.net_g.config.num_speakers)
+            if sid < 0 or sid >= max_spk:
+                print(
+                    f"[Warning] Speaker ID {sid} is out of range for this HSVC checkpoint "
+                    f"(0..{max_spk - 1}); falling back to sid=0."
+                )
+                sid = 0
+            elif self.speaker_map and sid >= len(self.speaker_map):
+                print(
+                    f"[Warning] Speaker ID {sid} refers to an uninitialized speaker slot "
+                    f"(trained speakers: 0..{len(self.speaker_map) - 1})."
+                )
+
         if not self.hubert_model or embedder_model != self.last_embedder_model:
             self.load_hubert(embedder_model, embedder_model_custom)
             self.last_embedder_model = embedder_model
@@ -229,9 +253,6 @@ class VoiceConverter:
             .strip()
             .replace("trained", "added")
         )
-
-        if self.tgt_sr != resample_sr >= 16000:
-            self.tgt_sr = resample_sr
 
         audio_opt = self.vc.pipeline(
             model=self.hubert_model,
@@ -253,6 +274,16 @@ class VoiceConverter:
             audio_fullband=audio_fullband,
         )
 
+        out_sr = self.tgt_sr
+        if resample_sr >= 16000 and resample_sr != out_sr:
+            audio_opt = soxr.resample(
+                np.asarray(audio_opt, dtype=np.float32),
+                out_sr,
+                resample_sr,
+                quality="VHQ",
+            )
+            out_sr = resample_sr
+
         if (
             kwargs.get("cleanup_mode", "off") != "off"
             and kwargs.get("cleanup_stage", "input") in ("output", "both")
@@ -261,11 +292,11 @@ class VoiceConverter:
 
             audio_opt = cleanup_audio(
                 audio_opt,
-                self.tgt_sr,
+                out_sr,
                 kwargs["cleanup_mode"],
                 kwargs.get("cleanup_strength", 12),
             )
-        sf.write(audio_output_path, audio_opt, self.tgt_sr, format="WAV")
+        sf.write(audio_output_path, audio_opt, out_sr, format="WAV")
         output_path_format = (
             os.path.splitext(audio_output_path)[0] + f".{export_format.lower()}"
         )
@@ -503,6 +534,12 @@ class VoiceConverter:
                 self.vocoder = self.cpt.vocoder
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
+
+            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_disc":
+                raise ValueError(
+                    "Selected checkpoint is an HSVC discriminator (*_d.pth), not a generator model. "
+                    "Please select the generator .pth file instead."
+                )
 
             from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 

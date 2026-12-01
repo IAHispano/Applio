@@ -534,6 +534,13 @@ def get_speakers_id(model):
             model_data = torch.load(
                 os.path.join(now_dir, model), map_location="cpu", weights_only=True
             )
+            if (
+                isinstance(model_data, dict)
+                and model_data.get("architecture") in ("hsvc", "harmonix")
+                and isinstance(model_data.get("speaker_map"), dict)
+                and len(model_data["speaker_map"]) > 0
+            ):
+                return list(range(len(model_data["speaker_map"])))
             speakers_id = model_data.get("speakers_id")
             if speakers_id:
                 return list(range(speakers_id))

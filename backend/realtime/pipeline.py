@@ -98,6 +98,12 @@ class RealtimeVoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
+            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_disc":
+                raise ValueError(
+                    "Selected checkpoint is an HSVC discriminator (*_d.pth), not a generator model. "
+                    "Please select the generator .pth file instead."
+                )
+
             from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 
             if is_hsvc_checkpoint(self.cpt):
@@ -206,6 +212,19 @@ class Realtime_Pipeline:
         self.f0_min = 50.0
         self.f0_max = 1100.0
         self.device = vc.config.device
+        if getattr(vc, "architecture", "rvc") == "hsvc":
+            max_spk = int(vc.net_g.config.num_speakers)
+            if sid < 0 or sid >= max_spk:
+                print(
+                    f"[Warning] Speaker ID {sid} is out of range for this HSVC checkpoint "
+                    f"(0..{max_spk - 1}); falling back to sid=0."
+                )
+                sid = 0
+            elif getattr(vc, "speaker_map", None) and sid >= len(vc.speaker_map):
+                print(
+                    f"[Warning] Speaker ID {sid} refers to an uninitialized speaker slot "
+                    f"(trained speakers: 0..{len(vc.speaker_map) - 1})."
+                )
         self.sid = sid
         self.torch_sid = torch.tensor([sid], device=self.device, dtype=torch.int64)
         self.autotune = Autotune()

@@ -560,3 +560,60 @@ def test_realtime_hsvc_seam_anchored_phase_and_noise_continuity():
     pipe.reset_hsvc_state()
     assert pipe._hsvc_init_turns is None and pipe._hsvc_source_noise is None and pipe._hsvc_peak_db is None
 
+
+def test_infer_resample_sr_and_hsvc_discriminator_guard(monkeypatch):
+    """resample_sr must actually resample output audio, and HSVC discriminator files must raise a clear error."""
+    from types import SimpleNamespace
+    import soundfile as sf
+
+    from backend.infer.infer import VoiceConverter
+
+    vc = VoiceConverter(config=SimpleNamespace(device="cpu", gpu_name=None, x_pad=1, x_query=1, x_center=2, x_max=2))
+    # 1. Discriminator checkpoint guard
+    vc.cpt = {"architecture": "hsvc_disc", "model": {}, "step": 100}
+    try:
+        vc.setup_network()
+        assert False, "Expected ValueError when loading an HSVC discriminator checkpoint"
+    except ValueError as err:
+        assert "discriminator" in str(err).lower()
+
+    # 2. resample_sr preserves physical duration (resamples 48k -> 44.1k instead of mis-tagging header)
+    vc.cpt = {"architecture": "hsvc", "embedder_model": "contentvec"}
+    vc.vocoder = "HSVC"
+    vc.tgt_sr = 48000
+    vc.use_f0 = 1
+    vc.version = "v2"
+    vc.speaker_map = {"spk0": 0}
+    vc.net_g = SimpleNamespace(config=HSVCConfig(sample_rate=48000, num_speakers=1))
+    vc.hubert_model = object()
+    vc.last_embedder_model = "contentvec"
+
+    seen_sids = []
+
+    class FakeVC:
+        def pipeline(self, **kwargs):
+            seen_sids.append(kwargs["sid"])
+            return np.zeros(48000 * 2, dtype=np.float32)
+
+    vc.vc = FakeVC()
+    monkeypatch.setattr(vc, "get_vc", lambda *a, **kw: None)
+    monkeypatch.setattr(vc, "cleanup_model", lambda: None)
+
+    with tempfile.TemporaryDirectory() as td:
+        in_p = os.path.join(td, "in.wav")
+        out_p = os.path.join(td, "out.wav")
+        sf.write(in_p, np.zeros(48000 * 2, dtype=np.float32), 48000)
+        vc.convert_audio(
+            audio_input_path=in_p,
+            audio_output_path=out_p,
+            model_path="dummy.pth",
+            index_path="",
+            resample_sr=44100,
+            sid=999,  # out-of-range sid should fall back safely to 0
+        )
+        y, sr = sf.read(out_p, dtype="float32")
+        assert sr == 44100
+        assert abs(len(y) / sr - 2.0) < 0.01, f"Expected 2.0s after resampling, got {len(y)/sr:.3f}s"
+        assert seen_sids == [0]
+
+
