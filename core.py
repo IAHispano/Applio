@@ -604,6 +604,11 @@ def run_train_script(
             return f"HSVC model {model_name} trained successfully. Shutdown scheduled at {shutdown_datetime}"
         return f"HSVC model {model_name} trained successfully."
 
+    if int(sample_rate) == 44100:
+        raise click.BadParameter(
+            "44.1 kHz training is only supported by HSVC.", param_hint="--sample-rate"
+        )
+
     if pretrained:
         if not custom_pretrained:
             pg, pd = pretrained_selector(str(vocoder), int(sample_rate))
@@ -1217,7 +1222,7 @@ def extract(**kwargs):
     "--sample-rate",
     required=True,
     type=click.Choice(["32000", "40000", "44100", "48000"]),
-    help="Training sampling rate.",
+    help="Training sampling rate. 44.1 kHz is HSVC-only.",
 )
 @click.option(
     "--batch-size", type=click.IntRange(1, 50), default=8, help="Training batch size."
