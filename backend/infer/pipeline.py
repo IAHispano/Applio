@@ -339,6 +339,8 @@ class Pipeline:
         protect,
         vuv_conf_in=None,
         audio_fullband=None,
+        hsvc_controls=None,
+        hsvc_state=None,
     ):
         """
         Performs voice conversion on a given audio segment.
@@ -420,26 +422,34 @@ class Pipeline:
                     compute_energy_100hz_torch,
                 )
 
-                control_audio, control_sr = (
-                    (audio_fullband, net_g.config.sample_rate)
-                    if audio_fullband is not None
-                    else (audio0, self.sample_rate)
-                )
-                control_tensor = torch.from_numpy(control_audio).float().to(self.device)
-                energy_db, hf_energy_db = compute_energy_100hz_torch(
-                    control_tensor, control_sr, p_len
-                )
-                f0_in = pitchf[:, :p_len] if pitchf is not None else torch.zeros((1, p_len), device=self.device)
-                if vuv_conf_in is not None:
-                    vuv_conf = vuv_conf_in[:, :p_len].float()
-                    if vuv_conf.shape[1] < p_len:
-                        vuv_conf = F.pad(vuv_conf, (0, p_len - vuv_conf.shape[1]), mode="replicate")
+                if hsvc_controls is not None:
+                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = hsvc_controls
+                    f0_in = f0_in[:, :p_len].to(self.device)
+                    vuv_conf = vuv_conf[:, :p_len].to(self.device)
+                    energy_db = energy_db[:, :p_len].to(self.device)
+                    hf_energy_db = hf_energy_db[:, :p_len].to(self.device)
+                    voice_floor_db = voice_floor_db.to(self.device)
                 else:
-                    vuv_conf = (f0_in > 1.0).float()
+                    control_audio, control_sr = (
+                        (audio_fullband, net_g.config.sample_rate)
+                        if audio_fullband is not None
+                        else (audio0, self.sample_rate)
+                    )
+                    control_tensor = torch.from_numpy(control_audio).float().to(self.device)
+                    energy_db, hf_energy_db = compute_energy_100hz_torch(
+                        control_tensor, control_sr, p_len
+                    )
+                    f0_in = pitchf[:, :p_len] if pitchf is not None else torch.zeros((1, p_len), device=self.device)
+                    if vuv_conf_in is not None:
+                        vuv_conf = vuv_conf_in[:, :p_len].float()
+                        if vuv_conf.shape[1] < p_len:
+                            vuv_conf = F.pad(vuv_conf, (0, p_len - vuv_conf.shape[1]), mode="replicate")
+                    else:
+                        vuv_conf = (f0_in > 1.0).float()
 
-                f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
-                    f0_in, vuv_conf, energy_db, hf_energy_db
-                )
+                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
+                        f0_in, vuv_conf, energy_db, hf_energy_db
+                    )
 
                 # Protect low-energy unvoiced pauses/noise from FAISS consonant hallucinations
                 if index and feats0 is not None:
@@ -447,8 +457,27 @@ class Pipeline:
                     keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
                     feats = (feats * keep_mask + feats0 * (1.0 - keep_mask)).to(feats0.dtype)
 
+                extra_kwargs = {}
+                if hsvc_state is not None:
+                    hop_out = net_g.config.hop_in
+                    n_samples_out = p_len * hop_out
+                    if hsvc_state.get("init_turns") is not None:
+                        extra_kwargs["init_turns"] = hsvc_state["init_turns"].to(self.device)
+                    if hsvc_state.get("source_f0_sr") is not None:
+                        extra_kwargs["source_f0_sr"] = hsvc_state["source_f0_sr"][:, :n_samples_out].to(self.device)
+                    if hsvc_state.get("source_noise") is not None:
+                        extra_kwargs["source_noise"] = hsvc_state["source_noise"][:, :n_samples_out].to(self.device)
+
                 audio1 = (
-                    net_g(feats[:, :p_len].float(), f0_in.float(), vuv_conf, energy_db, hf_energy_db, sid)[0, 0]
+                    net_g(
+                        feats[:, :p_len].float(),
+                        f0_in.float(),
+                        vuv_conf,
+                        energy_db,
+                        hf_energy_db,
+                        sid,
+                        **extra_kwargs,
+                    )[0, 0]
                     .clamp(-1.0, 1.0)
                     .cpu()
                     .float()
@@ -614,34 +643,126 @@ class Pipeline:
                 mode="reflect",
             )
         xfade = min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr)) if (is_hsvc and len(opt_ts) > 0) else 0
+        # For HSVC, compute energy controls and clean_hsvc_controls ONCE globally across the
+        # full track (eliminating chunk-to-chunk loudness/floor steps) and carry coherent
+        # harmonic phase + white-noise excitation across chunks on long audio.
+        hsvc_full_controls = None
+        hsvc_clean_f0_full = None
+        hsvc_phase_turns = None
+        hsvc_noise_buf = None
+        hsvc_noise_start = 0
+        hsvc_prev_start = 0
+        hsvc_prev_f0_sr = None
+        if is_hsvc:
+            from hsvc.audio import clean_hsvc_controls, compute_energy_100hz_torch
+            from hsvc.source import clean_source_f0, upsample_source_f0
+
+            ctrl_wav, ctrl_sr = (
+                (fullband_pad, net_g.config.sample_rate)
+                if fullband_pad is not None
+                else (audio_pad, self.sample_rate)
+            )
+            e_full, hf_full = compute_energy_100hz_torch(
+                torch.from_numpy(ctrl_wav).float().to(self.device), ctrl_sr, p_len
+            )
+            f0_full = (
+                pitchf[:, :p_len].float()
+                if pitch_guidance
+                else torch.zeros((1, p_len), device=self.device, dtype=torch.float32)
+            )
+            if vuv_conf_full is not None:
+                vuv_full = vuv_conf_full[:, :p_len].float()
+                if vuv_full.shape[1] < p_len:
+                    vuv_full = F.pad(vuv_full, (0, p_len - vuv_full.shape[1]), mode="replicate")
+            else:
+                vuv_full = (f0_full > 1.0).float()
+
+            f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full = clean_hsvc_controls(
+                f0_full, vuv_full, e_full, hf_full
+            )
+            hsvc_full_controls = (f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full)
+            if len(opt_ts) > 0:
+                hsvc_clean_f0_full = clean_source_f0(f0_c_full)
+                hsvc_phase_turns = f0_c_full.new_zeros((1, 1), dtype=torch.float64)
+                hsvc_noise_buf = f0_c_full.new_empty((1, 0), dtype=torch.float32)
+
+        def _prepare_hsvc_chunk(start_frame: int, end_frame: int):
+            nonlocal hsvc_phase_turns, hsvc_noise_buf, hsvc_noise_start, hsvc_prev_start, hsvc_prev_f0_sr
+            if hsvc_full_controls is None:
+                return None, None
+            f0_cf, vuv_cf, e_cf, hf_cf, vf_cf = hsvc_full_controls
+            ctrls = (
+                f0_cf[:, start_frame:end_frame],
+                vuv_cf[:, start_frame:end_frame],
+                e_cf[:, start_frame:end_frame],
+                hf_cf[:, start_frame:end_frame],
+                vf_cf,
+            )
+            if hsvc_clean_f0_full is None:
+                return ctrls, None
+            hop_out = net_g.config.hop_in
+            halo_s = max(0, start_frame - 1)
+            halo_e = min(p_len, end_frame + 1)
+            f0_halo = upsample_source_f0(hsvc_clean_f0_full[:, halo_s:halo_e], hop_out)
+            off_s = (start_frame - halo_s) * hop_out
+            win_samples = (end_frame - start_frame) * hop_out
+            chunk_f0_sr = f0_halo[:, off_s : off_s + win_samples]
+
+            if hsvc_prev_f0_sr is not None and start_frame > hsvc_prev_start:
+                adv = (start_frame - hsvc_prev_start) * hop_out
+                cycles = hsvc_prev_f0_sr[:, :adv].sum(dim=1, keepdim=True, dtype=torch.float64)
+                hsvc_phase_turns = (hsvc_phase_turns + cycles / float(net_g.config.sample_rate)).remainder(1.0)
+            hsvc_prev_start = start_frame
+            hsvc_prev_f0_sr = chunk_f0_sr
+
+            drop = (start_frame - hsvc_noise_start) * hop_out
+            if drop > 0:
+                hsvc_noise_buf = hsvc_noise_buf[:, drop:]
+                hsvc_noise_start = start_frame
+            need = win_samples - hsvc_noise_buf.shape[-1]
+            if need > 0:
+                new_n = torch.randn(1, need, dtype=torch.float32, device=self.device)
+                hsvc_noise_buf = torch.cat((hsvc_noise_buf, new_n), dim=-1)
+
+            state = {
+                "init_turns": hsvc_phase_turns,
+                "source_f0_sr": chunk_f0_sr,
+                "source_noise": hsvc_noise_buf[:, :win_samples],
+            }
+            return ctrls, state
+
         for t in opt_ts:
             t = t // self.window * self.window
             chunk_fullband = None
+            start_frame = s // self.window
+            end_frame_pitch = (t + self.t_pad2) // self.window
             if fullband_pad is not None:
-                start_frame = s // self.window
                 end_frame = (t + self.t_pad2 + self.window) // self.window
                 chunk_fullband = fullband_pad[
                     start_frame * fullband_hop : end_frame * fullband_hop
                 ]
+            chunk_ctrls, chunk_state = _prepare_hsvc_chunk(start_frame, end_frame_pitch)
             if pitch_guidance:
                 chunk_wav = self.voice_conversion(
                     model,
                     net_g,
                     sid,
                     audio_pad[s : t + self.t_pad2 + self.window],
-                    pitch[:, s // self.window : (t + self.t_pad2) // self.window],
-                    pitchf[:, s // self.window : (t + self.t_pad2) // self.window],
+                    pitch[:, start_frame:end_frame_pitch],
+                    pitchf[:, start_frame:end_frame_pitch],
                     index,
                     big_npy,
                     index_rate,
                     version,
                     protect,
                     vuv_conf_in=(
-                        vuv_conf_full[:, s // self.window : (t + self.t_pad2) // self.window]
+                        vuv_conf_full[:, start_frame:end_frame_pitch]
                         if vuv_conf_full is not None
                         else None
                     ),
                     audio_fullband=chunk_fullband,
+                    hsvc_controls=chunk_ctrls,
+                    hsvc_state=chunk_state,
                 )
             else:
                 chunk_wav = self.voice_conversion(
@@ -657,34 +778,40 @@ class Pipeline:
                     version,
                     protect,
                     audio_fullband=chunk_fullband,
+                    hsvc_controls=chunk_ctrls,
+                    hsvc_state=chunk_state,
                 )
             end_trim = self.t_pad_tgt - xfade
             audio_opt.append(chunk_wav[self.t_pad_tgt : len(chunk_wav) - end_trim])
             s = t
+        tail_start_frame = t // self.window if t is not None else 0
         tail_fullband = (
-            fullband_pad[(s // self.window) * fullband_hop :]
+            fullband_pad[tail_start_frame * fullband_hop :]
             if fullband_pad is not None
             else None
         )
+        tail_ctrls, tail_state = _prepare_hsvc_chunk(tail_start_frame, p_len)
         if pitch_guidance:
             tail_wav = self.voice_conversion(
                 model,
                 net_g,
                 sid,
                 audio_pad[t:],
-                pitch[:, t // self.window :] if t is not None else pitch,
-                pitchf[:, t // self.window :] if t is not None else pitchf,
+                pitch[:, tail_start_frame:] if t is not None else pitch,
+                pitchf[:, tail_start_frame:] if t is not None else pitchf,
                 index,
                 big_npy,
                 index_rate,
                 version,
                 protect,
                 vuv_conf_in=(
-                    (vuv_conf_full[:, t // self.window :] if t is not None else vuv_conf_full)
+                    (vuv_conf_full[:, tail_start_frame:] if t is not None else vuv_conf_full)
                     if vuv_conf_full is not None
                     else None
                 ),
                 audio_fullband=tail_fullband,
+                hsvc_controls=tail_ctrls,
+                hsvc_state=tail_state,
             )
         else:
             tail_wav = self.voice_conversion(
@@ -700,6 +827,8 @@ class Pipeline:
                 version,
                 protect,
                 audio_fullband=tail_fullband,
+                hsvc_controls=tail_ctrls,
+                hsvc_state=tail_state,
             )
         audio_opt.append(tail_wav[self.t_pad_tgt : -self.t_pad_tgt])
         if xfade > 0 and len(audio_opt) > 1:

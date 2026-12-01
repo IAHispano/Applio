@@ -114,6 +114,8 @@ class Realtime:
         self.convert_buffer = None
         self.pitch_buffer = None
         self.pitchf_buffer = None
+        self.vuv_buffer = None
+        self.audio_48k_buffer = None
         self.return_length = 0
         self.skip_head = 0
         self.silence_front = 0
@@ -156,6 +158,7 @@ class Realtime:
         )
         self.device = self.pipeline.device
         self.dtype = self.pipeline.dtype
+        self._is_hsvc = getattr(self.pipeline.vc, "architecture", "rvc") == "hsvc"
         # Clean-audio noise reduction was removed (Voice Focus covers input
         # denoising, and TorchGate is too demanding for realtime).
         self.reduced_noise = None
@@ -225,6 +228,16 @@ class Realtime:
         self.pitchf_buffer = torch.zeros(
             self.convert_feature_size_16k + 1, dtype=self.dtype, device=self.device
         )
+        self.vuv_buffer = torch.zeros(
+            self.convert_feature_size_16k + 1, dtype=self.dtype, device=self.device
+        )
+        self.audio_48k_buffer = torch.zeros(
+            convert_size_16k * (AUDIO_SAMPLE_RATE // self.sample_rate),
+            dtype=torch.float32,
+            device=self.device,
+        )
+        if hasattr(self.pipeline, "reset_hsvc_state"):
+            self.pipeline.reset_hsvc_state()
 
     def _apply_formant_shift(self, audio_16k):
         """Process formants with continuous analysis and overlap-add state."""
@@ -275,9 +288,10 @@ class Realtime:
             self.pipeline.prepare_index(index_rate)
 
         # Input audio is always float32
-        audio_input_16k = self.resample_in(
-            torch.as_tensor(audio_input, dtype=torch.float32, device=self.device)
-        ).to(self.dtype)
+        audio_input_48k = torch.as_tensor(audio_input, dtype=torch.float32, device=self.device)
+        if self.audio_48k_buffer is not None:
+            circular_write(audio_input_48k, self.audio_48k_buffer)
+        audio_input_16k = self.resample_in(audio_input_48k).to(self.dtype)
         audio_input_16k = self._apply_formant_shift(audio_input_16k)
         circular_write(audio_input_16k, self.audio_buffer)
 
@@ -304,10 +318,21 @@ class Realtime:
             # The caller emits a silent block. Avoid running the embedder,
             # predictor and decoder for an output which would be discarded.
             self.convert_buffer.zero_()
+            if self.audio_48k_buffer is not None:
+                self.audio_48k_buffer.zero_()
             self.pitch_buffer.zero_()
             self.pitchf_buffer.zero_()
+            if self.vuv_buffer is not None:
+                self.vuv_buffer.zero_()
+            if hasattr(self.pipeline, "reset_hsvc_state"):
+                self.pipeline.reset_hsvc_state()
             return audio_input_16k.new_zeros(audio_input.shape[0]), vol, True
 
+        extra_vc_kwargs = (
+            {"vuv_buffer": self.vuv_buffer, "audio_48k": self.audio_48k_buffer}
+            if getattr(self, "_is_hsvc", False)
+            else {}
+        )
         audio_model = self.pipeline.voice_conversion(
             self.convert_buffer,
             self.pitch_buffer,
@@ -326,6 +351,7 @@ class Realtime:
             proposed_pitch_threshold,
             reduced_noise,
             block_size_16k=self.block_frame_16k,
+            **extra_vc_kwargs,
         )
 
         # RMS matching is already controlled by volume_envelope in the pipeline.
@@ -567,57 +593,72 @@ class VoiceChanger:
                 self.soundfile.write(audio_output)
             return audio_output, vol
 
-        conv_input = audio[
-            None, None, : self.crossfade_frame + self.sola_search_frame
-        ].float()
-        cor_nom = F.conv1d(conv_input, self.sola_buffer[None, None, :])
-        cor_den = torch.sqrt(
-            F.conv1d(conv_input**2, self.sola_denominator_kernel) + 1e-8
+        # HSVC maintains exact harmonic phase and white-noise continuity across consecutive
+        # blocks, so when block length aligns with the 10 ms frame clock, consecutive windows
+        # are already sample-locked and phase-locked. Bypassing SOLA time-shifting and
+        # phase-vocoder FFT smearing eliminates block-boundary dips and metallic phasing.
+        is_hsvc_phase_locked = (
+            getattr(self.vc_model, "_is_hsvc", False)
+            and self.vc_model.block_frame_16k % self.vc_model.window_size == 0
         )
-        sola_offset = torch.argmax(cor_nom[0, 0] / cor_den[0, 0])
-
-        audio = audio[sola_offset:]
-
-        if use_phase_vocoder:
-            audio[: self.crossfade_frame] = phase_vocoder(
-                self.sola_buffer,
-                audio[: self.crossfade_frame],
-                self.fade_out_window,
-                self.fade_in_window,
-            )
+        if is_hsvc_phase_locked:
+            if self.sola_buffer.any():
+                audio[: self.crossfade_frame] = (
+                    self.sola_buffer * self.fade_out_window
+                    + audio[: self.crossfade_frame] * self.fade_in_window
+                )
         else:
-            # Only the time-domain crossfade needs this host-side decision.
-            is_onset = not self.sola_buffer.any()
-            if is_onset:
-                # Find voice onset position and apply sin² fade-in, zeroing audio before onset.
-                hop = 160  # ~3.3 ms at 48 kHz
-                n_hops = block_size // hop
-                if n_hops >= 1:
-                    hop_energy = (
-                        audio[: n_hops * hop]
-                        .reshape(n_hops, hop)
-                        .abs()
-                        .max(dim=1)
-                        .values
-                    )
-                    peak = hop_energy.max().item()
-                    onset_sample = 0
-                    if peak > 1e-4:
-                        above = (hop_energy > 0.1 * peak).nonzero(as_tuple=False)
-                        if len(above) > 0:
-                            onset_sample = int(above[0].item()) * hop
-                else:
-                    onset_sample = 0
-                audio[:onset_sample] = 0.0
-                # Apply sin² fade-in over crossfade_frame duration from onset.
-                fade_len = min(block_size - onset_sample, self.crossfade_frame)
-                if fade_len > 0:
-                    audio[
-                        onset_sample : onset_sample + fade_len
-                    ] *= self.fade_in_window[:fade_len]
+            conv_input = audio[
+                None, None, : self.crossfade_frame + self.sola_search_frame
+            ].float()
+            cor_nom = F.conv1d(conv_input, self.sola_buffer[None, None, :])
+            cor_den = torch.sqrt(
+                F.conv1d(conv_input**2, self.sola_denominator_kernel) + 1e-8
+            )
+            sola_offset = torch.argmax(cor_nom[0, 0] / cor_den[0, 0])
+
+            audio = audio[sola_offset:]
+
+            if use_phase_vocoder:
+                audio[: self.crossfade_frame] = phase_vocoder(
+                    self.sola_buffer,
+                    audio[: self.crossfade_frame],
+                    self.fade_out_window,
+                    self.fade_in_window,
+                )
             else:
-                audio[: self.crossfade_frame] *= self.fade_in_window
-                audio[: self.crossfade_frame] += self.sola_buffer * self.fade_out_window
+                # Only the time-domain crossfade needs this host-side decision.
+                is_onset = not self.sola_buffer.any()
+                if is_onset:
+                    # Find voice onset position and apply sin² fade-in, zeroing audio before onset.
+                    hop = 160  # ~3.3 ms at 48 kHz
+                    n_hops = block_size // hop
+                    if n_hops >= 1:
+                        hop_energy = (
+                            audio[: n_hops * hop]
+                            .reshape(n_hops, hop)
+                            .abs()
+                            .max(dim=1)
+                            .values
+                        )
+                        peak = hop_energy.max().item()
+                        onset_sample = 0
+                        if peak > 1e-4:
+                            above = (hop_energy > 0.1 * peak).nonzero(as_tuple=False)
+                            if len(above) > 0:
+                                onset_sample = int(above[0].item()) * hop
+                    else:
+                        onset_sample = 0
+                    audio[:onset_sample] = 0.0
+                    # Apply sin² fade-in over crossfade_frame duration from onset.
+                    fade_len = min(block_size - onset_sample, self.crossfade_frame)
+                    if fade_len > 0:
+                        audio[
+                            onset_sample : onset_sample + fade_len
+                        ] *= self.fade_in_window[:fade_len]
+                else:
+                    audio[: self.crossfade_frame] *= self.fade_in_window
+                    audio[: self.crossfade_frame] += self.sola_buffer * self.fade_out_window
 
         # Pad if audio is shorter than block_size + crossfade_frame.
         _need = block_size + self.crossfade_frame
@@ -660,9 +701,14 @@ class VoiceChanger:
                     model.convert_buffer,
                     model.pitch_buffer,
                     model.pitchf_buffer,
+                    model.vuv_buffer,
+                    model.audio_48k_buffer,
                     self.sola_buffer,
                 ):
-                    buffer.zero_()
+                    if buffer is not None:
+                        buffer.zero_()
+                if hasattr(model.pipeline, "reset_hsvc_state"):
+                    model.pipeline.reset_hsvc_state()
 
     @torch.no_grad()
     def on_request(

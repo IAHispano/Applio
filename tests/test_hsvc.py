@@ -346,3 +346,217 @@ def test_streamed_source_keeps_pitch_and_noise_aligned():
             overlap = prev[:, (start - prev_start) * model.config.hop_in :]
             torch.testing.assert_close(current[:, : overlap.shape[-1]], overlap, rtol=0, atol=0)
         assert model.noise_windows[0][1].std().item() > 0.9
+
+
+def test_offline_hsvc_chunking_carries_global_controls_phase_and_noise(monkeypatch):
+    """Multi-chunk offline HSVC must share global voice_floor_db, harmonic phase, and noise."""
+    from types import SimpleNamespace
+
+    from backend.infer.pipeline import Pipeline
+    from hsvc.source import BandlimitedSourceGenerator
+
+    sr = 16000
+    t_sec = np.arange(3 * sr, dtype=np.float32) / sr
+    narrowband = 0.25 * np.sin(2 * np.pi * 220.0 * t_sec)
+    fullband = np.repeat(narrowband, 3)
+    config = SimpleNamespace(device="cpu", x_pad=1, x_query=1, x_center=2, x_max=2)
+    pipeline = Pipeline(48000, config, is_hsvc=True)
+    generator = SimpleNamespace(config=HSVCConfig(sample_rate=48000))
+    source_gen = BandlimitedSourceGenerator(sample_rate=48000, hop_in=480)
+
+    def fake_get_f0(audio_pad, p_len, *args, **kwargs):
+        f0 = np.linspace(180.0, 320.0, p_len, dtype=np.float32)
+        pipeline._last_vuv_conf = np.full(p_len, 0.92, dtype=np.float32)
+        return np.ones(p_len, dtype=np.int64), f0
+
+    monkeypatch.setattr(pipeline, "get_f0", fake_get_f0)
+
+    captured = []
+
+    def capture(model, net_g, sid, audio0, *args, hsvc_controls=None, hsvc_state=None, **kwargs):
+        captured.append((len(audio0) // pipeline.window, hsvc_controls, hsvc_state))
+        f0_c, vuv_c, e_c, _, _ = hsvc_controls
+        p_len = f0_c.shape[1]
+        g_sil = torch.ones_like(vuv_c)
+        harm, _, _ = source_gen(
+            f0_c,
+            vuv_c,
+            g_sil,
+            init_turns=hsvc_state["init_turns"],
+            source_f0_sr=hsvc_state["source_f0_sr"][:, : p_len * 480],
+            source_noise=hsvc_state["source_noise"][:, : p_len * 480],
+        )
+        return harm[0, 0].numpy()
+
+    monkeypatch.setattr(pipeline, "voice_conversion", capture)
+    pipeline.pipeline(
+        model=None,
+        net_g=generator,
+        sid=0,
+        audio=narrowband,
+        pitch=0,
+        f0_method="rmvpe",
+        file_index="",
+        index_rate=0,
+        pitch_guidance=True,
+        volume_envelope=1,
+        version="v2",
+        protect=0.5,
+        f0_autotune=False,
+        f0_autotune_strength=1,
+        proposed_pitch=False,
+        proposed_pitch_threshold=155,
+        audio_fullband=fullband,
+    )
+
+    assert len(captured) == 2
+    (_, ctrls0, st0), (_, ctrls1, st1) = captured
+    assert ctrls0 is not None and ctrls1 is not None
+    assert st0 is not None and st1 is not None
+    # Global voice_floor_db must be identical across chunks (no chunk-to-chunk step).
+    torch.testing.assert_close(ctrls0[4], ctrls1[4], rtol=0, atol=0)
+    # Overlapping noise and harmonic excitation across the chunk boundary must match.
+    hop = 480
+    pad_frames = pipeline.t_pad // pipeline.window
+    c0_frames = ctrls0[0].shape[1]
+    split_frames = c0_frames - 2 * pad_frames
+    overlap_start = split_frames * hop
+    overlap_len = 2 * pad_frames * hop
+    torch.testing.assert_close(
+        st0["source_noise"][:, overlap_start : overlap_start + overlap_len],
+        st1["source_noise"][:, :overlap_len],
+        rtol=0,
+        atol=0,
+    )
+    # Phase continuity across the overlap: turns at overlap start in chunk 0 == init_turns of chunk 1.
+    turns0_at_c1 = (
+        st0["init_turns"]
+        + st0["source_f0_sr"][:, :overlap_start].sum(dim=1, keepdim=True, dtype=torch.float64) / 48000.0
+    ).remainder(1.0)
+    torch.testing.assert_close(turns0_at_c1, st1["init_turns"], rtol=0, atol=1e-7)
+
+
+def test_realtime_hsvc_seam_anchored_phase_and_noise_continuity():
+    """Realtime HSVC must anchor seam phase against past F0 revisions and avoid float32 head drift."""
+    from types import SimpleNamespace
+
+    from backend.realtime.pipeline import Realtime_Pipeline
+
+    pipe = Realtime_Pipeline.__new__(Realtime_Pipeline)
+    pipe.device = torch.device("cpu")
+    pipe.dtype = torch.float32
+    pipe.sample_rate = 16000
+    pipe.window = 160
+    pipe.tgt_sr = 48000
+    pipe.use_f0 = True
+    pipe.f0_method = "rmvpe"
+    pipe.f0_min = 50.0
+    pipe.f0_max = 1100.0
+    pipe.version = "v2"
+    pipe.embedder_fp16 = False
+    pipe.index = None
+    pipe.big_tsr = None
+    pipe.torch_sid = torch.tensor([0], dtype=torch.long)
+    pipe.f0_model = SimpleNamespace(last_vuv_conf=None)
+    pipe.reset_hsvc_state()
+
+    calls = []
+
+    class DummyNetG(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.config = HSVCConfig(sample_rate=48000)
+            self.dummy = torch.nn.Parameter(torch.zeros(1))
+
+        def forward(
+            self,
+            feats,
+            f0_in,
+            vuv_conf,
+            energy_db,
+            hf_energy_db,
+            sid,
+            init_turns=None,
+            source_f0_sr=None,
+            source_noise=None,
+        ):
+            calls.append(
+                {
+                    "init_turns": init_turns.clone(),
+                    "source_f0_sr": source_f0_sr.clone(),
+                    "source_noise": source_noise.clone(),
+                }
+            )
+            # Tag every 10 ms frame with its exact frame index so we verify exact hsvc_head slicing.
+            T = f0_in.shape[1]
+            marker = torch.arange(T, dtype=torch.float32).repeat_interleave(480) / float(T)
+            return marker.view(1, 1, -1)
+
+    pipe.vc = SimpleNamespace(architecture="hsvc", net_g=DummyNetG())
+    pipe.hubert_model = lambda x: {"last_hidden_state": torch.zeros((1, x.shape[1] // 320, 768))}
+
+    # p_len=61, return_length=21 is the exact case where int(61*(1-float32(21/61))) == 39 != 40!
+    p_len, return_length, skip_head, block_size_16k = 61, 21, 40, 16 * 160
+    step_idx = [0]
+
+    def fake_get_f0(audio_win, *args, **kwargs):
+        n_f = audio_win.shape[0] // 160 + 1
+        # Deliberately shift past F0 on block 1 to simulate RMVPE revising overlapping frames.
+        base = 220.0 if step_idx[0] == 0 else 220.0
+        f0 = torch.full((1, n_f), base, dtype=torch.float32)
+        pipe.f0_model.last_vuv_conf = torch.full((n_f,), 0.9, dtype=torch.float32)
+        return torch.ones((1, n_f), dtype=torch.int64), f0
+
+    pipe.get_f0 = fake_get_f0
+
+    audio_16k = torch.randn(p_len * 160) * 0.1
+    audio_48k = torch.randn(p_len * 480) * 0.1
+    pitch = torch.ones(p_len + 1, dtype=torch.int64)
+    pitchf = torch.full((p_len + 1,), 220.0, dtype=torch.float32)
+    vuv = torch.full((p_len + 1,), 0.9, dtype=torch.float32)
+
+    out0 = pipe._voice_conversion(
+        audio_16k, pitch, pitchf, 0, 0.0, p_len, 0, skip_head, return_length,
+        0.5, 1.0, False, 1.0, False, 155.0, None,
+        block_size_16k=block_size_16k, vuv_buffer=vuv, audio_48k=audio_48k,
+    )
+    # Exact hsvc_head == 40 (not 39): first output sample carries frame index 40 / 61.
+    assert abs(float(out0[0]) - (40.0 / 61.0)) < 1e-5, float(out0[0])
+
+    # Deliberately perturb earlier pitchf frames (before seam) to verify seam-anchored immunity!
+    step_idx[0] = 1
+    pitchf[:38] = 245.0
+    pipe._voice_conversion(
+        audio_16k, pitch, pitchf, 0, 0.0, p_len, 0, skip_head, return_length,
+        0.5, 1.0, False, 1.0, False, 155.0, None,
+        block_size_16k=block_size_16k, vuv_buffer=vuv, audio_48k=audio_48k,
+    )
+
+    assert len(calls) == 2
+    hop = 480
+    adv = 16 * hop
+    start_s = 40 * hop
+    # Overlapping white noise matches bit-for-bit.
+    torch.testing.assert_close(
+        calls[0]["source_noise"][:, adv:],
+        calls[1]["source_noise"][:, :-adv],
+        rtol=0,
+        atol=0,
+    )
+    # Phase at the crossfade midpoint matches block 0's tail despite +25 Hz earlier F0 perturbation!
+    overlap_avail = min(calls[0]["source_f0_sr"].shape[-1] - (start_s + adv), calls[1]["source_f0_sr"].shape[-1] - start_s)
+    anchor_off = overlap_avail // 2
+    t0 = (
+        calls[0]["init_turns"]
+        + calls[0]["source_f0_sr"][:, : start_s + adv + anchor_off].sum(dim=1, keepdim=True, dtype=torch.float64) / 48000.0
+    ).remainder(1.0)
+    t1 = (
+        calls[1]["init_turns"]
+        + calls[1]["source_f0_sr"][:, : start_s + anchor_off].sum(dim=1, keepdim=True, dtype=torch.float64) / 48000.0
+    ).remainder(1.0)
+    diff = ((t0 - t1 + 0.5).remainder(1.0) - 0.5).abs().item()
+    assert diff < 1e-6, f"Seam phase mismatch: {diff} cycles"
+
+    pipe.reset_hsvc_state()
+    assert pipe._hsvc_init_turns is None and pipe._hsvc_source_noise is None and pipe._hsvc_peak_db is None
+
