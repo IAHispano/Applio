@@ -87,6 +87,7 @@ class VoiceConverter:
         self.cpt = None
         self.version = None
         self.n_spk = None
+        self.speaker_map = None
         self.use_f0 = None
         self.loaded_model = None
         self.loaded_model_key = None
@@ -466,6 +467,7 @@ class VoiceConverter:
                 "tgt_sr",
                 "vc",
                 "n_spk",
+                "speaker_map",
                 "version",
                 "use_f0",
                 "vocoder",
@@ -484,7 +486,7 @@ class VoiceConverter:
         """
         if hasattr(self.cpt, "net_g"):
             del self.cpt.net_g
-        self.hubert_model = self.net_g = self.n_spk = self.vc = None
+        self.hubert_model = self.net_g = self.n_spk = self.speaker_map = self.vc = None
         self.tgt_sr = self.cpt = None
         self.loaded_model = self.loaded_model_key = self.last_embedder_model = None
         self.onnx_decoder = False

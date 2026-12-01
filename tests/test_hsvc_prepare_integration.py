@@ -52,6 +52,36 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
 
         self.assertTrue(callable(core.run_hsvc_prepare_script))
 
+    def test_voice_converter_preserves_speaker_map_on_get_vc(self):
+        from unittest.mock import patch
+        from backend.infer.infer import VoiceConverter
+
+        vc = VoiceConverter()
+        self.assertIsNone(vc.speaker_map)
+
+        def fake_setup(self_rep):
+            self_rep.cpt = {"architecture": "hsvc"}
+            self_rep.tgt_sr = 48000
+            self_rep.n_spk = 1
+            self_rep.speaker_map = {"p225": 0}
+            self_rep.version = "v2"
+            self_rep.use_f0 = 1
+            self_rep.vocoder = "HSVC"
+            self_rep.text_enc_hidden_dim = 768
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dummy = os.path.join(tmp, "dummy.pth")
+            with open(dummy, "wb") as f:
+                f.write(b"")
+            with patch.object(VoiceConverter, "load_model", lambda _self, _path: None), patch.object(
+                VoiceConverter, "setup_network", fake_setup
+            ):
+                vc.get_vc(dummy, sid=0)
+
+        self.assertEqual(vc.speaker_map, {"p225": 0})
+        vc.cleanup_model()
+        self.assertIsNone(vc.speaker_map)
+
 
 if __name__ == "__main__":
     unittest.main()
