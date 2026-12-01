@@ -1,3 +1,4 @@
+import glob
 import os
 import sys
 from multiprocessing import cpu_count
@@ -10,8 +11,26 @@ from sklearn.cluster import MiniBatchKMeans
 exp_dir = str(sys.argv[1])
 index_algorithm = str(sys.argv[2])
 
-feature_dir = os.path.join(exp_dir, "extracted")
+hsvc_feature_dir = os.path.join(exp_dir, "hsvc_prepared", "features")
+hsvc_manifest_path = os.path.join(exp_dir, "hsvc_prepared", "manifest.json")
+legacy_feature_dir = os.path.join(exp_dir, "extracted")
+legacy_filelist_path = os.path.join(exp_dir, "filelist.txt")
 model_name = os.path.basename(exp_dir)
+
+has_hsvc_npz = os.path.isdir(hsvc_feature_dir) and bool(
+    glob.glob(os.path.join(hsvc_feature_dir, "**", "*.npz"), recursive=True)
+)
+has_legacy_npy = os.path.isdir(legacy_feature_dir) and bool(
+    glob.glob(os.path.join(legacy_feature_dir, "*.npy"))
+)
+use_hsvc_npz = has_hsvc_npz
+if has_hsvc_npz and has_legacy_npy and os.path.isfile(hsvc_manifest_path) and os.path.isfile(legacy_filelist_path):
+    try:
+        if os.path.getmtime(legacy_filelist_path) > os.path.getmtime(hsvc_manifest_path):
+            use_hsvc_npz = False
+    except OSError:
+        pass
+feature_dir = hsvc_feature_dir if use_hsvc_npz else legacy_feature_dir
 
 if not os.path.exists(feature_dir):
     print(
@@ -28,22 +47,46 @@ if os.path.exists(index_filepath_added):
 else:
     npys = []
     print(f"Generating index for '{model_name}', this may take a while...")
-    listdir_res = sorted(os.listdir(feature_dir))
-
-    for name in listdir_res:
-        file_path = os.path.join(feature_dir, name)
-        if not name.endswith(".npy"):
-            continue
-        try:
-            phone = np.load(file_path)
-        except Exception as e:
-            print(f"Warning: Could not load feature file {file_path}: {e}")
-            continue
-        if phone.size == 0:
-            continue
-        if phone.ndim == 1:
-            phone = phone.reshape(1, -1)
-        npys.append(phone)
+    if use_hsvc_npz:
+        npz_files = sorted(
+            glob.glob(os.path.join(hsvc_feature_dir, "**", "*.npz"), recursive=True)
+        )
+        for file_path in npz_files:
+            try:
+                with np.load(file_path) as d:
+                    if "content_q" in d.files:
+                        phone = (
+                            d["content_q"].astype(np.float32)
+                            * d["content_scale"].astype(np.float32)[:, None]
+                        )
+                    elif "content_50hz" in d.files:
+                        phone = d["content_50hz"].astype(np.float32)
+                    else:
+                        continue
+            except Exception as e:
+                print(f"Warning: Could not load feature file {file_path}: {e}")
+                continue
+            if phone.size == 0:
+                continue
+            if phone.ndim == 1:
+                phone = phone.reshape(1, -1)
+            npys.append(phone)
+    else:
+        listdir_res = sorted(os.listdir(feature_dir))
+        for name in listdir_res:
+            file_path = os.path.join(feature_dir, name)
+            if not name.endswith(".npy"):
+                continue
+            try:
+                phone = np.load(file_path)
+            except Exception as e:
+                print(f"Warning: Could not load feature file {file_path}: {e}")
+                continue
+            if phone.size == 0:
+                continue
+            if phone.ndim == 1:
+                phone = phone.reshape(1, -1)
+            npys.append(phone)
 
     if not npys:
         print(

@@ -393,6 +393,114 @@ def run_tts_script(
     return f"Text synthesized successfully.", output_tts_path
 
 
+def run_hsvc_prepare_script(
+    model_name: str,
+    dataset_path: str,
+    sample_rate: int,
+    cpu_cores: int,
+    gpu: str = "0",
+    cut_preprocess: str = "Automatic",
+    process_effects: bool = False,
+    chunk_len: float = 6.0,
+    overlap_len: float = 0.3,
+    normalization_mode: str = "active_rms",
+    embedder_model: str = "contentvec",
+    embedder_model_custom: str = None,
+    f0_method: str = "rmvpe",
+    filter_bad_slices: bool = True,
+    batch_size: int = 8,
+):
+    from backend.architectures.hsvc import require_hsvc
+
+    require_hsvc()
+    exp_dir = os.path.join(logs_path, model_name)
+
+    embedder_subdirs = {
+        "contentvec": "contentvec",
+        "spin": "spin",
+        "spin-v2": "spin-v2",
+        "chinese-hubert-base": "chinese_hubert_base",
+        "japanese-hubert-base": "japanese_hubert_base",
+        "korean-hubert-base": "korean_hubert_base",
+    }
+    chosen_label = (
+        embedder_model_custom
+        if embedder_model == "custom" and embedder_model_custom
+        else embedder_model
+    )
+    resolved_embedder = embedder_model
+    if embedder_model == "custom" and embedder_model_custom and os.path.isdir(embedder_model_custom):
+        resolved_embedder = embedder_model_custom
+    else:
+        sub = embedder_subdirs.get(str(embedder_model).lower())
+        if sub:
+            local_emb = os.path.join(current_script_directory, "models", "embedders", sub)
+            if os.path.isfile(os.path.join(local_emb, "pytorch_model.bin")):
+                resolved_embedder = local_emb
+
+    local_rmvpe = os.path.join(current_script_directory, "models", "predictors", "rmvpe.pt")
+    local_swift = os.path.join(current_script_directory, "models", "predictors", "swift.onnx")
+    norm_arg = str(normalization_mode or "active_rms").strip().lower()
+    if norm_arg not in ("active_rms", "pre", "post", "none"):
+        norm_arg = "active_rms"
+
+    f0_arg = str(f0_method or "rmvpe").strip().lower()
+    if f0_arg not in ("rmvpe", "rmvpe_high", "swiftf0", "hybrid"):
+        f0_arg = "rmvpe"
+
+    command = [
+        python,
+        "-m",
+        "hsvc.prepare",
+        "--dataset-dir", str(dataset_path),
+        "--exp-dir", str(exp_dir),
+        "--sample-rate", str(int(sample_rate)),
+        "--cut-mode", str(cut_preprocess),
+        "--normalization", norm_arg,
+        "--chunk-len", str(float(chunk_len)),
+        "--overlap-len", str(float(overlap_len)),
+        "--embedder", str(resolved_embedder),
+        "--embedder-label", str(chosen_label),
+        "--f0-method", f0_arg,
+        "--gpu", str(gpu),
+        "--workers", str(max(1, min(int(cpu_cores), 8))),
+        "--batch-size", str(max(1, int(batch_size))),
+        "--overwrite",
+    ]
+    if process_effects:
+        command.append("--highpass")
+    if filter_bad_slices:
+        command.append("--filter-bad-slices")
+    if os.path.isfile(local_rmvpe):
+        command.extend(["--rmvpe-path", local_rmvpe])
+    if os.path.isfile(local_swift):
+        command.extend(["--swift-path", local_swift])
+
+    result = run_quiet(command)
+    if result.returncode != 0:
+        return f"Preparation failed for HSVC model {model_name}. Please check the console logs for more details."
+
+    qa_path = os.path.join(exp_dir, "hsvc_prepared", "dataset_qa.json")
+    if os.path.isfile(qa_path):
+        try:
+            with open(qa_path, "r", encoding="utf-8") as f:
+                qa = json.load(f)
+            lines = [
+                f"Model {model_name} prepared (HSVC single-pass, f0={qa.get('f0_method', f0_arg)}): "
+                f"{qa.get('num_slices', 0)} slices ({qa.get('total_duration_hms', '00:00:00')}, "
+                f"median {qa.get('median_slice_sec', 0):.1f}s, "
+                f"BW {qa.get('median_effective_bw_hz', 0)/1000.0:.1f} kHz, "
+                f"SNR {qa.get('median_snr_db', 0):.1f} dB, "
+                f"Q={qa.get('median_quality_score', 1.0):.2f}). Ready to train!"
+            ]
+            for warn in qa.get("warnings", []):
+                lines.append(f"Warning: {warn}")
+            return "\n".join(lines)
+        except Exception:
+            pass
+    return f"Model {model_name} prepared (HSVC single-pass) successfully."
+
+
 def run_preprocess_script(
     model_name: str,
     dataset_path: str,
@@ -1107,6 +1215,88 @@ def preprocess(**kwargs):
         chunk_len=kwargs["chunk_len"],
         overlap_len=kwargs["overlap_len"],
         normalization_mode=kwargs["normalization_mode"],
+    )
+    click.echo(result)
+
+
+@cli.command("hsvc-prepare")
+@click.option("--model-name", required=True, help="Name of the HSVC model.")
+@click.option("--dataset-path", required=True, help="Path to the dataset folder.")
+@click.option(
+    "--sample-rate",
+    type=click.Choice(["32000", "40000", "44100", "48000"]),
+    default="48000",
+    help="Target sampling rate.",
+)
+@click.option(
+    "--cpu-cores", type=click.IntRange(1, 64), default=4, help="Number of CPU worker threads."
+)
+@click.option("--gpu", type=str, default="0", help="GPU device to use (e.g. '0' or '-').")
+@click.option(
+    "--cut-preprocess",
+    type=click.Choice(["Skip", "Simple", "Automatic"]),
+    default="Automatic",
+    help="HSVC slicing mode (Automatic uses pause-aware phrase slicing).",
+)
+@click.option(
+    "--process-effects",
+    type=bool,
+    default=False,
+    help="Apply 45 Hz zero-phase high-pass filter.",
+)
+@click.option("--chunk-len", type=float, default=6.0, help="Chunk length in seconds for Simple mode.")
+@click.option("--overlap-len", type=float, default=0.3, help="Overlap length in seconds for Simple mode.")
+@click.option(
+    "--normalization-mode",
+    type=click.Choice(["active_rms", "pre", "post", "none"]),
+    default="active_rms",
+    help="Loudness calibration mode (active_rms preserves HSVC silence/energy dynamics).",
+)
+@click.option(
+    "--embedder-model",
+    type=click.Choice(
+        [
+            "contentvec",
+            "spin",
+            "spin-v2",
+            "chinese-hubert-base",
+            "japanese-hubert-base",
+            "korean-hubert-base",
+            "custom",
+        ]
+    ),
+    default="contentvec",
+    help="Content embedder model.",
+)
+@click.option("--embedder-model-custom", type=str, default=None, help="Path to custom embedder folder.")
+@click.option(
+    "--f0-method",
+    type=click.Choice(["rmvpe", "rmvpe_high", "swiftf0", "hybrid"]),
+    default="rmvpe",
+    help="Pitch/voicing extractor (rmvpe_high extends soprano tracking to 2 kHz; hybrid suppresses reverb/chord false voicing).",
+)
+@click.option(
+    "--filter-bad-slices/--no-filter-bad-slices",
+    default=True,
+    help="Quarantine heavily clipped or pure-noise slices during preparation.",
+)
+def hsvc_prepare(**kwargs):
+    """Unified HSVC single-pass dataset preparation (slice + calibrate + QA + batched feature extraction)."""
+    result = run_hsvc_prepare_script(
+        model_name=kwargs["model_name"],
+        dataset_path=kwargs["dataset_path"],
+        sample_rate=int(kwargs["sample_rate"]),
+        cpu_cores=kwargs["cpu_cores"],
+        gpu=kwargs["gpu"],
+        cut_preprocess=kwargs["cut_preprocess"],
+        process_effects=kwargs["process_effects"],
+        chunk_len=float(kwargs["chunk_len"]),
+        overlap_len=float(kwargs["overlap_len"]),
+        normalization_mode=kwargs["normalization_mode"],
+        embedder_model=kwargs["embedder_model"],
+        embedder_model_custom=kwargs["embedder_model_custom"],
+        f0_method=kwargs["f0_method"],
+        filter_bad_slices=kwargs["filter_bad_slices"],
     )
     click.echo(result)
 

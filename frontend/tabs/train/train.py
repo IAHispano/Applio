@@ -10,6 +10,7 @@ from frontend.i18n.i18n import I18nAuto
 from frontend.ui.app_shell import step_card
 from core import (
     run_extract_script,
+    run_hsvc_prepare_script,
     run_index_script,
     run_preprocess_script,
     run_prerequisites_script,
@@ -372,6 +373,7 @@ def _run_training_step(queue_state, stage, operation, args):
         if result.startswith(
             (
                 "Preprocessing failed",
+                "Preparation failed",
                 "Feature extraction failed",
                 "Training failed",
                 "Index generation failed",
@@ -392,9 +394,58 @@ def train_tab():
     queue_options = {"concurrency_id": "training-workflow", "concurrency_limit": 1}
 
     def _preprocess_with_toast(state, *args):
-        def preprocess(*params):
+        def preprocess(
+            m_name,
+            d_path,
+            sr_val,
+            cores_val,
+            cut_val,
+            effects_val,
+            chunk_val,
+            overlap_val,
+            norm_val,
+            arch_val,
+            prep_mode_val,
+            gpu_val,
+            hsvc_f0_val,
+            hsvc_emb_val,
+            hsvc_filter_val,
+            emb_custom_val,
+        ):
+            if str(arch_val).upper() == "HSVC" and str(prep_mode_val) == "native":
+                gr.Info(
+                    i18n(
+                        "Preparing dataset for HSVC (pause-aware slicing, active-RMS calibration, QA & feature extraction)..."
+                    )
+                )
+                return run_hsvc_prepare_script(
+                    model_name=m_name,
+                    dataset_path=d_path,
+                    sample_rate=int(sr_val),
+                    cpu_cores=int(cores_val),
+                    gpu=str(gpu_val),
+                    cut_preprocess=cut_val,
+                    process_effects=bool(effects_val),
+                    chunk_len=float(chunk_val),
+                    overlap_len=float(overlap_val),
+                    normalization_mode=norm_val,
+                    embedder_model=hsvc_emb_val,
+                    embedder_model_custom=emb_custom_val,
+                    f0_method=hsvc_f0_val,
+                    filter_bad_slices=bool(hsvc_filter_val),
+                )
             gr.Info(i18n("Preprocessing dataset..."))
-            return run_preprocess_script(*params)
+            return run_preprocess_script(
+                m_name,
+                d_path,
+                sr_val,
+                cores_val,
+                cut_val,
+                effects_val,
+                chunk_val,
+                overlap_val,
+                norm_val,
+            )
 
         return _run_training_step(state, 1, preprocess, args)
 
@@ -541,7 +592,7 @@ def train_tab():
             with gr.Row():
                 chunk_len = gr.Slider(
                     0.5,
-                    5.0,
+                    12.0,
                     3.0,
                     step=0.1,
                     label=i18n("Chunk length (sec)"),
@@ -575,13 +626,63 @@ def train_tab():
                     filterable=False,
                     label=i18n("Normalization mode"),
                     info=i18n(
-                        "Audio normalization: Select 'none' if the files are already normalized, 'pre' to normalize the entire input file at once, or 'post' to normalize each slice individually."
+                        "Audio normalization: For RVC select 'none', 'pre', or 'post'. For HSVC, 'active_rms' calibrates loudness while preserving silence/energy dynamics."
                     ),
                     choices=["none", "pre", "post"],
                     value="post",
                     interactive=True,
                     visible=True,
                 )
+
+        hsvc_prepare_mode = gr.Radio(
+            label=i18n("HSVC Dataset Preparation Method"),
+            info=i18n(
+                "Choose the new HSVC Native single-pass pipeline (pause-aware slicing, active-RMS calibration, continuous voicing, acoustic QA) or keep the classic 2-step Preprocess + Extract method."
+            ),
+            choices=[
+                (i18n("HSVC Native (Single-Pass, Recommended)"), "native"),
+                (i18n("Legacy (2-Step Preprocess + Extract)"), "legacy"),
+            ],
+            value="native",
+            visible=False,
+            interactive=True,
+        )
+
+        with gr.Column(visible=False) as hsvc_prepare_controls:
+            gr.Markdown(
+                i18n(
+                    "**HSVC Single-Pass Prepare:** Pause-aware phrase slicing, active-RMS loudness calibration, "
+                    "acoustic QA audit, and batched feature extraction run in one step."
+                )
+            )
+            with gr.Row():
+                hsvc_f0_method = gr.Dropdown(
+                    filterable=False,
+                    label=i18n("HSVC Pitch & Voicing Frontend"),
+                    info=i18n(
+                        "rmvpe: default v2 parity · rmvpe_high: extends soprano/whistle tracking to 2 kHz · "
+                        "swiftf0: ultra-fast ONNX · hybrid: RMVPE pitch + SwiftF0 voicing consensus (best for reverb/noise)."
+                    ),
+                    choices=["rmvpe", "rmvpe_high", "swiftf0", "hybrid"],
+                    value="rmvpe",
+                    interactive=True,
+                )
+                hsvc_embedder_model = gr.Dropdown(
+                    filterable=False,
+                    label=i18n("HSVC Embedder"),
+                    info=i18n("Content encoder (ContentVec matches HSVC-Base-48k v2 pretrained weights)."),
+                    choices=["contentvec", "spin-v2", "custom"],
+                    value="contentvec",
+                    interactive=True,
+                )
+            hsvc_filter_bad = gr.Checkbox(
+                label=i18n("Filter corrupted / heavily clipped slices"),
+                info=i18n(
+                    "Automatically quarantine slices with heavy clipping (>5%) or severe pure-noise SNR (<6 dB) and down-weight noisy outliers during training."
+                ),
+                value=True,
+                interactive=True,
+            )
 
         preprocess_output_info = gr.Textbox(
             label=i18n("Preprocess output"),
@@ -593,31 +694,15 @@ def train_tab():
 
         with gr.Row():
             preprocess_button = gr.Button(i18n("Preprocess Dataset"), variant="primary")
-            preprocess_button.click(
-                fn=_preprocess_with_toast,
-                inputs=[
-                    queue_state,
-                    model_name,
-                    dataset_path,
-                    sampling_rate,
-                    cpu_cores,
-                    cut_preprocess,
-                    process_effects,
-                    chunk_len,
-                    overlap_len,
-                    normalization_mode,
-                ],
-                outputs=[preprocess_output_info],
-                **queue_options,
-            )
 
-    # Extract section
-    with step_card(
-        3,
-        "Extract Features",
-        i18n,
-        description="Extract pitch and embeddings used for training.",
-    ):
+    # Extract section (RVC only; HSVC extracts features in Step 2 single-pass)
+    with gr.Column(visible=True) as extract_section:
+      with step_card(
+          3,
+          "Extract Features",
+          i18n,
+          description="Extract pitch and embeddings used for training.",
+      ):
         with gr.Row():
             f0_method = gr.Dropdown(
                 filterable=False,
@@ -1000,30 +1085,63 @@ def train_tab():
                     return {"visible": True, "__type__": "update"}
                 return {"visible": False, "__type__": "update"}
 
-            def toggle_architecture(architecture):
+            def _hsvc_prepare_ui_updates(arch_val, prep_mode_val):
+                is_hsvc = str(arch_val).upper() == "HSVC"
+                is_native = is_hsvc and str(prep_mode_val) == "native"
+                return (
+                    gr.update(visible=is_hsvc),
+                    gr.update(visible=not is_native),
+                    gr.update(visible=is_native),
+                    gr.update(
+                        value=(
+                            i18n("Prepare Dataset (HSVC Single-Pass)")
+                            if is_native
+                            else i18n("Preprocess Dataset")
+                        )
+                    ),
+                    gr.update(
+                        choices=["active_rms", "none", "post"] if is_native else ["none", "pre", "post"],
+                        value="active_rms" if is_native else "post",
+                    ),
+                    gr.update(value=6.0 if is_native else 3.0),
+                )
+
+            def toggle_architecture(architecture, prep_mode):
+                ui_updates = _hsvc_prepare_ui_updates(architecture, prep_mode)
                 if architecture == "HSVC":
-                    return {
-                        "choices": ["32000", "40000", "44100", "48000"],
-                        "value": "48000",
-                        "__type__": "update",
-                    }, {
-                        "value": "HSVC",
-                        "visible": False,
-                        "interactive": False,
-                        "__type__": "update",
-                    }
+                    return (
+                        {
+                            "choices": ["32000", "40000", "44100", "48000"],
+                            "value": "48000",
+                            "__type__": "update",
+                        },
+                        {
+                            "value": "HSVC",
+                            "visible": False,
+                            "interactive": False,
+                            "__type__": "update",
+                        },
+                        *ui_updates,
+                    )
                 else:
-                    return {
-                        "choices": ["32000", "40000", "48000"],
-                        "value": "40000",
-                        "__type__": "update",
-                    }, {
-                        "choices": ["HiFi-GAN", "RefineGAN"],
-                        "value": "HiFi-GAN",
-                        "visible": True,
-                        "interactive": True,
-                        "__type__": "update",
-                    }
+                    return (
+                        {
+                            "choices": ["32000", "40000", "48000"],
+                            "value": "40000",
+                            "__type__": "update",
+                        },
+                        {
+                            "choices": ["HiFi-GAN", "RefineGAN"],
+                            "value": "HiFi-GAN",
+                            "visible": True,
+                            "interactive": True,
+                            "__type__": "update",
+                        },
+                        *ui_updates,
+                    )
+
+            def toggle_hsvc_prepare_mode(architecture, prep_mode):
+                return _hsvc_prepare_ui_updates(architecture, prep_mode)
 
             def toggle_vocoder(vocoder):
                 if vocoder == "HSVC":
@@ -1045,10 +1163,56 @@ def train_tab():
                         "value": "32000",
                     }
 
+            preprocess_button.click(
+                fn=_preprocess_with_toast,
+                inputs=[
+                    queue_state,
+                    model_name,
+                    dataset_path,
+                    sampling_rate,
+                    cpu_cores,
+                    cut_preprocess,
+                    process_effects,
+                    chunk_len,
+                    overlap_len,
+                    normalization_mode,
+                    architecture,
+                    hsvc_prepare_mode,
+                    gpu,
+                    hsvc_f0_method,
+                    hsvc_embedder_model,
+                    hsvc_filter_bad,
+                    embedder_model_custom,
+                ],
+                outputs=[preprocess_output_info],
+                **queue_options,
+            )
+
             architecture.change(
                 fn=toggle_architecture,
-                inputs=[architecture],
-                outputs=[sampling_rate, vocoder],
+                inputs=[architecture, hsvc_prepare_mode],
+                outputs=[
+                    sampling_rate,
+                    vocoder,
+                    hsvc_prepare_mode,
+                    extract_section,
+                    hsvc_prepare_controls,
+                    preprocess_button,
+                    normalization_mode,
+                    chunk_len,
+                ],
+            )
+            hsvc_prepare_mode.change(
+                fn=toggle_hsvc_prepare_mode,
+                inputs=[architecture, hsvc_prepare_mode],
+                outputs=[
+                    hsvc_prepare_mode,
+                    extract_section,
+                    hsvc_prepare_controls,
+                    preprocess_button,
+                    normalization_mode,
+                    chunk_len,
+                ],
             )
             vocoder.change(
                 fn=toggle_vocoder,
