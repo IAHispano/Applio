@@ -6,5 +6,6 @@ printf "\033]0;Applio\007"
  export PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.0
  
 clear
+echo "Applio is starting, please wait..."
 python app.py --open "$@"
 
