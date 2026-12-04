@@ -12,23 +12,22 @@ PREVIEW_SHA256 = "0368381db41e626d6cf0633ba42612f8aaa7ad6da449306002fa2d9ca98f14
 
 
 def resolve_hstts_model(path=None):
-    if path:
-        source = Path(path).expanduser().resolve()
-        if not source.is_file():
-            raise FileNotFoundError(f"HSTTS checkpoint or preview bundle not found: {source}")
-        if source.suffix.lower() == ".pth":
-            return source
-        if source.suffix.lower() != ".zip":
-            raise ValueError("Select an HSTTS .pth checkpoint or the official preview ZIP.")
+    if not path:
+        from hsvc.hub import download_tts_base
+
+        return download_tts_base()
+
+    source = Path(path).expanduser().resolve()
+    if not source.is_file():
+        raise FileNotFoundError(f"HSTTS checkpoint or preview bundle not found: {source}")
+    if source.suffix.lower() == ".pth":
+        return source
+    if source.suffix.lower() != ".zip":
+        raise ValueError("Select an HSTTS .pth checkpoint or the official preview ZIP.")
 
     from hsvc.hub import get_cache_dir
 
     checkpoint = get_cache_dir() / "tts" / PREVIEW_FILENAME
-    if not path:
-        if checkpoint.is_file():
-            return checkpoint
-        raise FileNotFoundError("Select the HSTTS preview ZIP or its extracted .pth checkpoint first.")
-
     checkpoint.parent.mkdir(parents=True, exist_ok=True)
     try:
         with ZipFile(source) as bundle:
@@ -50,3 +49,11 @@ def resolve_hstts_model(path=None):
     except BadZipFile as error:
         raise ValueError("The HSTTS preview ZIP is invalid.") from error
     return checkpoint
+
+
+def native_tts_options(path=None, decoder=None):
+    """Read the selected model's languages and voices for the TTS controls."""
+    from hsvc.tts import get_tts_options
+
+    checkpoint = resolve_hstts_model(path) if path else None
+    return get_tts_options(checkpoint, hsvc_checkpoint=decoder)

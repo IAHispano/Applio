@@ -93,23 +93,32 @@ On the **TTS** tab, choose a speech engine.
 
 | Speech engine | Input model | Output |
 | --- | --- | --- |
-| **Native HSVC** | HSTTS preview ZIP or HSTTS `.pth` | Local 48 kHz WAV rendered by HSVC v3 |
+| **Native HSVC** | HSTTS base or compatible HSTTS checkpoint | Local 48 kHz WAV rendered by HSVC |
 | **Edge TTS + HSVC** | Edge voice and an HSVC voice checkpoint | Edge speech converted with HSVC |
 | **Edge TTS + RVC** | Edge voice and an RVC voice checkpoint | Edge speech converted with RVC |
 
-Native HSVC can import the preview ZIP directly. Applio caches the verified
-checkpoint, so the model field can be left blank on later runs. You can also
-select the extracted HSTTS `.pth`. Applio fetches the paired HSVC v3 checkpoint
-on first use and then runs native synthesis offline. The preview supports
-English and Spanish using audio from the existing V3 pretraining corpus.
-Language coverage for native TTS depends on the HSTTS checkpoint. The two
-Edge routes use the language of the selected Edge voice and require an
-internet connection.
+In **Native HSVC**, choose **Default Voices**, then choose the language and a
+built-in speaker. To use your own voice, choose **Custom Model** and select
+your V3 fine-tuned `.pth` under **Voice Model**. Choose a speaker if the
+checkpoint has several. The index is used by the conversion routes.
+
+Leave **HSTTS Checkpoint** empty to use the official nine-language
+[HSTTS V3 Base](https://huggingface.co/IAHispano/HSTTS-Base-48k_v3_31M).
+Applio downloads and verifies it on first generation and caches it under
+`~/.cache/hsvc/tts/` (or `$HSVC_CACHE_DIR/tts/`). The first use of a built-in
+voice also fetches the paired HSVC checkpoint. Native synthesis runs offline
+once the checkpoints are cached. To use a different HSTTS checkpoint, select
+a local HSTTS `.pth` or the official English/Spanish preview ZIP.
+
+Language coverage depends on the selected HSTTS checkpoint. The Edge routes
+use the selected Edge voice and require an internet connection.
 
 ```bash
-python core.py tts --tts-mode hsvc-native --hstts-model HSTTS-v3-EN-ES-preview1.zip \
+python core.py tts --tts-mode hsvc-native \
   --hstts-language es --tts-text "Hola. ¿Escuchaste ese ruido?" --output-tts-path saludo.wav
 ```
+
+To synthesize with a fine-tune from the CLI, also pass `--hstts-decoder path/to/voice.pth`.
 
 For an Edge route, pass `--tts-mode edge-hsvc` or `--tts-mode edge-rvc`,
 `--tts-voice`, `--pth-path`, and `--output-rvc-path` along with the text and

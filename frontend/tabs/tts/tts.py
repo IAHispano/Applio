@@ -12,6 +12,7 @@ sys.path.append(now_dir)
 from frontend.i18n.i18n import I18nAuto
 from frontend.ui.app_shell import step_card
 from core import run_tts_script
+from backend.architectures.hsvc.tts import native_tts_options
 from frontend.tabs.inference.inference import (
     change_choices,
     create_folder_and_move_files,
@@ -38,6 +39,29 @@ with open(
 short_names = [voice.get("ShortName", "") for voice in tts_voices_data]
 
 
+LANGUAGE_NAMES = {
+    "ar": "Arabic", "de": "German", "en": "English", "es": "Spanish",
+    "fr": "French", "hi": "Hindi", "it": "Italian", "ja": "Japanese",
+    "ko": "Korean", "pt": "Portuguese", "ru": "Russian", "ta": "Tamil",
+    "tr": "Turkish", "vi": "Vietnamese", "zh": "Chinese",
+}
+
+
+def native_speaker_choices(options, lang, voice_source, selected=None):
+    voices = options.get("speakers", [])
+    if voice_source == "default" and any(voice["languages"] for voice in voices):
+        voices = [voice for voice in voices if lang in voice["languages"]]
+    choices = [(f"{voice['name']} ({voice['id']})", str(voice["id"])) for voice in voices]
+    ids = {value for _, value in choices}
+    if selected in ids:
+        return choices, selected
+    default = options.get("default_speakers", {}).get(lang)
+    for voice in voices:
+        if default == voice["name"] or str(default) == str(voice["id"]):
+            return choices, str(voice["id"])
+    return choices, choices[0][1] if choices else None
+
+
 def process_input(file_path):
     try:
         with open(file_path, "r", encoding="utf-8") as file:
@@ -60,6 +84,12 @@ def tts_tab():
             (i18n("Edge TTS + RVC"), "edge-rvc"),
         ],
         value="edge-rvc",
+    )
+    hstts_voice_source = gr.Radio(
+        label=i18n("Native Voice Source"),
+        choices=[(i18n("Default Voices"), "default"), (i18n("Custom Model"), "custom")],
+        value="default",
+        visible=False,
     )
     with step_card(
         1,
@@ -135,35 +165,16 @@ def tts_tab():
             value=random.choice(short_names),
         )
         with gr.Column(visible=False) as native_inputs:
-            hstts_bundle = gr.File(
-                label=i18n("HSTTS Preview Bundle or Checkpoint"),
+            hstts_model = gr.File(
+                label=i18n("HSTTS Checkpoint"),
                 file_types=[".zip", ".pth"],
                 type="filepath",
             )
-            hstts_model = gr.Textbox(
-                label=i18n("HSTTS Model Path"),
-                info=i18n("Use a local ZIP or .pth path, or leave blank to reuse the imported preview."),
-            )
             with gr.Row():
-                hstts_language = gr.Textbox(
-                    label=i18n("Native TTS Language"),
-                    value="en",
-                    info=i18n("The preview supports en and es. Other HSTTS checkpoints can support other languages."),
-                )
-                hstts_speaker = gr.Textbox(
-                    label=i18n("Native Speaker"),
-                    placeholder=i18n("Use the checkpoint default"),
-                )
-            hstts_decoder = gr.Textbox(
-                label=i18n("HSVC Decoder"),
-                placeholder=i18n("Use the paired pretrained checkpoint"),
-                info=i18n("Optional compatible HSVC voice checkpoint or pretrained variant."),
-            )
-        hstts_bundle.change(
-            fn=lambda file: file or "",
-            inputs=[hstts_bundle],
-            outputs=[hstts_model],
-        )
+                hstts_language = gr.Dropdown(label=i18n("Native TTS Language"), interactive=True)
+                hstts_speaker = gr.Dropdown(label=i18n("Native Speaker"), interactive=True)
+            native_status = gr.Markdown(visible=False)
+            native_options = gr.State({})
         tts_rate = gr.Slider(
             minimum=-100,
             maximum=100,
@@ -432,22 +443,93 @@ def tts_tab():
                 value="WAV",
                 interactive=True,
             )
-    def update_route(route):
+
+    def update_route(route, voice_source):
         native = route == "hsvc-native"
         edge = gr.update(visible=not native)
-        return edge, edge, gr.update(visible=native), edge, edge, edge
+        voice_model = gr.update(visible=not native or voice_source == "custom")
+        native_only = gr.update(visible=native)
+        return (
+            voice_model, edge, native_only, native_only, edge, edge, edge,
+            gr.update(interactive=not native),
+        )
 
-    tts_mode.change(
-        fn=update_route,
-        inputs=[tts_mode],
-        outputs=[
-            voice_model_card,
-            tts_voice,
-            native_inputs,
-            conversion_settings,
-            output_rvc_path,
-            export_format,
-        ],
+    def refresh_native_options(route, checkpoint, voice_source, voice_model, lang, speaker, previous):
+        if route != "hsvc-native":
+            return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+        needs_voice = voice_source == "custom" and not voice_model
+        decoder = voice_model if voice_source == "custom" else None
+        try:
+            options = native_tts_options(checkpoint, decoder)
+        except (ValueError, OSError, RuntimeError) as error:
+            status = gr.update(value=str(error), visible=True)
+            empty = gr.update(choices=[], value=None)
+            return empty, empty, {}, status
+
+        languages = options["languages"] or list(options["default_speakers"]) or ["en"]
+        if lang not in languages:
+            lang = "en" if "en" in languages else languages[0]
+        message = ""
+        if needs_voice:
+            options = {**options, "speakers": [], "default_speakers": {}}
+            message = i18n("Choose your fine-tuned HSVC checkpoint under Voice Model.")
+        if (
+            options["hsvc_decoder"] != previous.get("hsvc_decoder")
+            or options["tts_model"] != previous.get("tts_model")
+        ):
+            speaker = None
+        choices, selected = native_speaker_choices(options, lang, voice_source, speaker)
+        language_choices = [(i18n(LANGUAGE_NAMES.get(code, code)), code) for code in languages]
+        return (
+            gr.update(choices=language_choices, value=lang),
+            gr.update(choices=choices, value=selected),
+            options,
+            gr.update(value=message, visible=bool(message)),
+        )
+
+    route_outputs = [
+        voice_model_card,
+        tts_voice,
+        hstts_voice_source,
+        native_inputs,
+        conversion_settings,
+        output_rvc_path,
+        export_format,
+        index_file,
+    ]
+    metadata_inputs = [
+        tts_mode, hstts_model, hstts_voice_source, model_file, hstts_language, hstts_speaker,
+        native_options,
+    ]
+    metadata_outputs = [hstts_language, hstts_speaker, native_options, native_status]
+    for selector in (tts_mode, hstts_voice_source):
+        selector.change(
+            fn=update_route,
+            inputs=[tts_mode, hstts_voice_source],
+            outputs=route_outputs,
+            show_progress=False,
+        ).then(
+            fn=refresh_native_options,
+            inputs=metadata_inputs,
+            outputs=metadata_outputs,
+            show_progress=False,
+        )
+    for selector in (hstts_model, model_file):
+        selector.change(
+            fn=refresh_native_options,
+            inputs=metadata_inputs,
+            outputs=metadata_outputs,
+            show_progress=False,
+        )
+
+    def refresh_native_speakers(options, lang, voice_source, speaker):
+        choices, selected = native_speaker_choices(options, lang, voice_source, speaker)
+        return gr.update(choices=choices, value=selected)
+
+    hstts_language.input(
+        fn=refresh_native_speakers,
+        inputs=[native_options, hstts_language, hstts_voice_source, hstts_speaker],
+        outputs=[hstts_speaker],
         show_progress=False,
     )
 
@@ -458,14 +540,14 @@ def tts_tab():
             return message, None
         try:
             gr.Info(i18n("Starting text-to-speech..."))
-            mode, native_model, language, speaker, decoder = args[-5:]
+            mode, native_model, language, speaker, voice_source = args[-5:]
             result = run_tts_script(
                 *args[:-5],
                 tts_mode=mode,
                 hstts_model=native_model,
                 hstts_language=language,
                 hstts_speaker=speaker,
-                hstts_decoder=decoder,
+                hstts_voice_source=voice_source,
             )
             gr.Info(result[0])
             return result
@@ -613,7 +695,7 @@ def tts_tab():
             hstts_model,
             hstts_language,
             hstts_speaker,
-            hstts_decoder,
+            hstts_voice_source,
         ],
         outputs=[vc_output1, vc_output2],
     )

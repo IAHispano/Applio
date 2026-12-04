@@ -324,6 +324,7 @@ def run_tts_script(
     hstts_language: str = "en",
     hstts_speaker: str = None,
     hstts_decoder: str = None,
+    hstts_voice_source: str = "default",
 ):
     if tts_mode not in ("auto", "hsvc-native", "edge-hsvc", "edge-rvc"):
         raise ValueError(f"Unknown text-to-speech route: {tts_mode}")
@@ -334,6 +335,10 @@ def run_tts_script(
         from backend.architectures.hsvc import require_hsvc
         from backend.architectures.hsvc.tts import resolve_hstts_model
 
+        if hstts_voice_source == "custom":
+            if not pth_path or not Path(pth_path).expanduser().is_file():
+                raise ValueError("Choose your fine-tuned HSVC checkpoint under Voice Model.")
+            hstts_decoder = str(Path(pth_path).expanduser())
         if Path(output_tts_path).suffix.lower() != ".wav":
             raise ValueError("Native HSVC text-to-speech exports a .wav file.")
         text = (
@@ -1194,7 +1199,10 @@ def batch_infer(**kwargs):
     default="auto",
     help="Native HSVC synthesis or Edge TTS followed by voice conversion.",
 )
-@click.option("--hstts-model", help="Native HSTTS checkpoint or official preview ZIP.")
+@click.option(
+    "--hstts-model",
+    help="Native HSTTS checkpoint or official preview ZIP. Downloads the official base by default.",
+)
 @click.option("--hstts-language", default="en", help="Language for native HSVC synthesis.")
 @click.option("--hstts-speaker", help="Native HSVC speaker name or ID.")
 @click.option("--hstts-decoder", help="Optional compatible HSVC voice checkpoint or variant.")
