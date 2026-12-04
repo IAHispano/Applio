@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import faiss
 import numpy as np
@@ -47,13 +48,40 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
             self.assertEqual(index.d, 768)
             self.assertEqual(index.ntotal, 180)
 
-    def test_core_exports_hsvc_prepare(self):
+    def test_hsvc_prepare_and_train_launch_engine_cli(self):
         import core
 
-        self.assertTrue(callable(core.run_hsvc_prepare_script))
+        def run_help(command):
+            result = subprocess.run([*command, "--help"], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, msg=result.stderr)
+            return result
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(core, "logs_path", tmp):
+            with patch.object(core, "run_quiet", side_effect=run_help) as run:
+                result = core.run_hsvc_prepare_script("demo", tmp, 48000, 1, gpu="-")
+                self.assertIn("prepared", result)
+                run.assert_called_once()
+
+            with patch.object(core, "run_quiet", side_effect=run_help) as run, patch.object(
+                core, "run_index_script"
+            ):
+                result = core.run_train_script(
+                    model_name="demo",
+                    save_every_epoch=1,
+                    save_only_latest=True,
+                    save_every_weights=False,
+                    total_epoch=1,
+                    sample_rate=48000,
+                    batch_size=1,
+                    gpu="-",
+                    pretrained=False,
+                    cleanup=False,
+                    architecture="HSVC",
+                )
+                self.assertIn("trained successfully", result)
+                run.assert_called_once()
 
     def test_voice_converter_preserves_speaker_map_on_get_vc(self):
-        from unittest.mock import patch
         from backend.infer.infer import VoiceConverter
 
         vc = VoiceConverter()

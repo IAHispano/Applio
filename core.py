@@ -523,7 +523,8 @@ def run_hsvc_prepare_script(
     command = [
         python,
         "-m",
-        "hsvc.prepare",
+        "hsvc.cli",
+        "prepare",
         "--dataset-dir", str(dataset_path),
         "--exp-dir", str(exp_dir),
         "--sample-rate", str(int(sample_rate)),
@@ -746,7 +747,8 @@ def run_train_script(
         command = [
             python,
             "-m",
-            "hsvc.train",
+            "hsvc.cli",
+            "train",
             "--exp-dir", exp_dir,
             "--model-name", str(model_name),
             "--sample-rate", str(sr_int),
