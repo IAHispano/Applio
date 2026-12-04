@@ -45,11 +45,11 @@ python -m tests.benchmark.speed --synthetic --device cpu --threads 1 --results-d
 python -m tests.benchmark.report --results-dir /tmp/hsvc_bench_smoke --output /tmp/hsvc_bench_smoke/BENCHMARK.md
 ```
 
-### 2. Full GPU Showdown (`HSVC-Base-48k v2` vs `v1` vs `RVC v2`)
+### 2. Full GPU Showdown (`HSVC-Base-48k v3` vs `v2` vs `v1`)
 ```bash
-python -m tests.benchmark.run --config tests/benchmark/configs/hsvc_v2_showdown.json
-python -m tests.benchmark.speed --config tests/benchmark/configs/hsvc_v2_showdown.json
-python -m tests.benchmark.report --results-dir tests/benchmark/results --output tests/benchmark/BENCHMARK.md
+python -m tests.benchmark.run --config tests/benchmark/configs/hsvc_v3_1_showdown.json --results-dir tests/benchmark/results/hsvc_v3_1_showdown
+python -m tests.benchmark.speed --config tests/benchmark/configs/hsvc_v3_1_showdown.json --results-dir tests/benchmark/results/hsvc_v3_1_showdown
+python -m tests.benchmark.report --results-dir tests/benchmark/results/hsvc_v3_1_showdown --output tests/benchmark/BENCHMARK_V3_1.md
 ```
 
 ### 3. Adding Any New Voice Conversion Model
