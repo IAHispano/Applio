@@ -167,6 +167,7 @@ class VoiceConverter:
         proposed_pitch_threshold: float = 155.0,
         inference_engine: str = None,
         onnx_precision: str = "auto",
+        expected_architecture: str = None,
         **kwargs,
     ):
         """
@@ -197,6 +198,13 @@ class VoiceConverter:
             return
 
         self.get_vc(model_path, sid, inference_engine, onnx_precision)
+        architecture = "HSVC" if self.vocoder == "HSVC" else "RVC"
+        if expected_architecture and expected_architecture != architecture:
+            self.cleanup_model()
+            raise ValueError(
+                f"This route expects a {expected_architecture} voice model. "
+                f"The selected checkpoint uses {architecture}."
+            )
 
         start_time = time.time()
         print(f"Converting audio '{audio_input_path}'...")
@@ -310,6 +318,7 @@ class VoiceConverter:
             f"Conversion completed at '{audio_output_path}' in {elapsed_time:.2f} seconds."
         )
         self.cleanup_model()
+        return audio_output_path
 
     def convert_audio_batch(
         self,
@@ -542,6 +551,9 @@ class VoiceConverter:
                     "Selected checkpoint is an HSVC discriminator (*_d.pth), not a generator model. "
                     "Please select the generator .pth file instead."
                 )
+
+            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_tts":
+                raise ValueError("Select this checkpoint in the Native HSVC TTS route.")
 
             from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 

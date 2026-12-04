@@ -87,6 +87,34 @@ To monitor training or visualize data:
 
 For more detailed instructions, visit the [documentation](https://docs.applio.org).
 
+## Text-to-Speech
+
+On the **TTS** tab, choose a speech engine.
+
+| Speech engine | Input model | Output |
+| --- | --- | --- |
+| **Native HSVC** | HSTTS preview ZIP or HSTTS `.pth` | Local 48 kHz WAV rendered by HSVC v3 |
+| **Edge TTS + HSVC** | Edge voice and an HSVC voice checkpoint | Edge speech converted with HSVC |
+| **Edge TTS + RVC** | Edge voice and an RVC voice checkpoint | Edge speech converted with RVC |
+
+Native HSVC can import the preview ZIP directly. Applio caches the verified
+checkpoint, so the model field can be left blank on later runs. You can also
+select the extracted HSTTS `.pth`. Applio fetches the paired HSVC v3 checkpoint
+on first use and then runs native synthesis offline. The preview supports
+English and Spanish using audio from the existing V3 pretraining corpus.
+Language coverage for native TTS depends on the HSTTS checkpoint. The two
+Edge routes use the language of the selected Edge voice and require an
+internet connection.
+
+```bash
+python core.py tts --tts-mode hsvc-native --hstts-model HSTTS-v3-EN-ES-preview1.zip \
+  --hstts-language es --tts-text "Hola. ¿Escuchaste ese ruido?" --output-tts-path saludo.wav
+```
+
+For an Edge route, pass `--tts-mode edge-hsvc` or `--tts-mode edge-rvc`,
+`--tts-voice`, `--pth-path`, and `--output-rvc-path` along with the text and
+`--output-tts-path`. The latter stores the Edge source audio.
+
 ## References
 
 Applio is made possible thanks to these projects and their references:

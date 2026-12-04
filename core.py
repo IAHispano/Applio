@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 if sys.platform == "darwin":
     os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -317,24 +319,87 @@ def run_tts_script(
     cleanup_strength: float = 12,
     cleanup_stage: str = "output",
     noise_gate_db: float = -100.0,
+    tts_mode: str = "auto",
+    hstts_model: str = None,
+    hstts_language: str = "en",
+    hstts_speaker: str = None,
+    hstts_decoder: str = None,
 ):
+    if tts_mode not in ("auto", "hsvc-native", "edge-hsvc", "edge-rvc"):
+        raise ValueError(f"Unknown text-to-speech route: {tts_mode}")
+    if not output_tts_path:
+        raise ValueError("Choose where to save the synthesized audio.")
+
+    if tts_mode == "hsvc-native":
+        from backend.architectures.hsvc import require_hsvc
+        from backend.architectures.hsvc.tts import resolve_hstts_model
+
+        if Path(output_tts_path).suffix.lower() != ".wav":
+            raise ValueError("Native HSVC text-to-speech exports a .wav file.")
+        text = (
+            Path(tts_file).expanduser().read_text(encoding="utf-8-sig")
+            if tts_file
+            else (tts_text or "")
+        )
+        if not text.strip():
+            raise ValueError("Enter text or choose a UTF-8 text file.")
+        require_hsvc()
+        checkpoint = resolve_hstts_model(hstts_model)
+        output = Path(output_tts_path).expanduser().resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            python,
+            "-m",
+            "hsvc.cli",
+            "tts",
+            "--tts-model",
+            str(checkpoint),
+            "--lang",
+            hstts_language or "en",
+            "--steps",
+            "6",
+            "--pitch",
+            str(pitch),
+            "--length-scale",
+            str(2 ** (-tts_rate / 100)),
+            f"--text={text}",
+        ]
+        if hstts_speaker and hstts_speaker.strip():
+            cmd.extend(["--speaker", hstts_speaker.strip()])
+        if hstts_decoder and hstts_decoder.strip():
+            cmd.extend(["--hsvc-model", hstts_decoder.strip()])
+        with TemporaryDirectory(dir=output.parent) as temp_dir:
+            staged = Path(temp_dir) / "speech.wav"
+            result = run_quiet(
+                [*cmd, "--output", str(staged)], capture_output=True, text=True
+            )
+            if result.returncode or not staged.is_file():
+                raise RuntimeError(result.stderr.strip() or "Native HSVC text-to-speech failed.")
+            staged.replace(output)
+        return "Text synthesized with native HSVC.", str(output)
+
+    expected_architecture = {"edge-hsvc": "HSVC", "edge-rvc": "RVC"}.get(tts_mode)
+    if expected_architecture and (
+        not pth_path or not os.path.isfile(pth_path) or not output_rvc_path
+    ):
+        raise ValueError(f"Choose a {expected_architecture} voice checkpoint and an output path for the conversion.")
+    convert = bool(output_rvc_path and pth_path and os.path.isfile(pth_path))
+    if convert:
+        output_rvc_path = os.path.splitext(output_rvc_path)[0] + ".wav"
+        converted_path = os.path.splitext(output_rvc_path)[0] + "." + export_format.lower()
+        if Path(output_tts_path).resolve() in (
+            Path(output_rvc_path).resolve(), Path(converted_path).resolve()
+        ):
+            raise ValueError("Use different paths for the source speech and converted audio.")
+
     tts_script_path = os.path.join(
         current_script_directory, "backend", "lib", "tools", "tts.py"
     )
 
-    if os.path.exists(output_tts_path) and os.path.abspath(output_tts_path).startswith(
-        os.path.abspath(os.path.join(current_script_directory, "assets"))
-    ):
-        try:
-            os.remove(output_tts_path)
-        except Exception:
-            pass
-
     cmd = [
         python,
         tts_script_path,
-        "--tts-text",
-        tts_text or "",
+        f"--tts-text={tts_text or ''}",
         "--tts-voice",
         tts_voice or "en-US-AnaNeural",
         "--tts-rate",
@@ -355,9 +420,10 @@ def run_tts_script(
             )
         raise RuntimeError(err_msg or f"TTS failed with code {result.returncode}")
 
-    if output_rvc_path and pth_path and os.path.exists(pth_path):
+    if convert:
+        Path(output_rvc_path).resolve().parent.mkdir(parents=True, exist_ok=True)
         infer_pipeline = import_voice_converter()
-        infer_pipeline.convert_audio(
+        output = infer_pipeline.convert_audio(
             pitch=pitch,
             index_rate=index_rate,
             volume_envelope=volume_envelope,
@@ -366,7 +432,8 @@ def run_tts_script(
             audio_input_path=output_tts_path,
             audio_output_path=output_rvc_path,
             model_path=pth_path,
-            index_path=index_path,
+            index_path=index_path or "",
+            expected_architecture=expected_architecture,
             f0_autotune=f0_autotune,
             f0_autotune_strength=f0_autotune_strength,
             proposed_pitch=proposed_pitch,
@@ -382,9 +449,9 @@ def run_tts_script(
             embedder_model_custom=embedder_model_custom,
             sid=sid,
         )
-        return f"Text synthesized and converted successfully.", output_rvc_path.replace(
-            ".wav", f".{export_format.lower()}"
-        )
+        if not output or not os.path.isfile(output):
+            raise RuntimeError(f"Voice conversion could not export {export_format} audio.")
+        return "Text synthesized and converted successfully.", output
 
     if cleanup_mode != "off":
         from backend.lib.tools.audio_cleanup import cleanup_file
@@ -1121,11 +1188,21 @@ def batch_infer(**kwargs):
 
 
 @cli.command()
-@click.option("--tts-file", required=True, help="File with text to be synthesized.")
-@click.option("--tts-text", required=True, help="Text to be synthesized.")
+@click.option(
+    "--tts-mode",
+    type=click.Choice(["auto", "hsvc-native", "edge-hsvc", "edge-rvc"]),
+    default="auto",
+    help="Native HSVC synthesis or Edge TTS followed by voice conversion.",
+)
+@click.option("--hstts-model", help="Native HSTTS checkpoint or official preview ZIP.")
+@click.option("--hstts-language", default="en", help="Language for native HSVC synthesis.")
+@click.option("--hstts-speaker", help="Native HSVC speaker name or ID.")
+@click.option("--hstts-decoder", help="Optional compatible HSVC voice checkpoint or variant.")
+@click.option("--tts-file", default="", help="File with text to be synthesized.")
+@click.option("--tts-text", default="", help="Text to be synthesized.")
 @click.option(
     "--tts-voice",
-    required=True,
+    default="en-US-AnaNeural",
     type=click.Choice(locales, case_sensitive=False),
     help="Voice to use for TTS synthesis.",
 )
@@ -1139,19 +1216,22 @@ def batch_infer(**kwargs):
     "--output-tts-path", required=True, help="Path to save the synthesized TTS audio."
 )
 @click.option(
-    "--output-rvc-path", required=True, help="Path to save the voice-converted audio."
+    "--output-rvc-path", help="Path to save the voice-converted audio."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the RVC model file (.pth)."
+    "--pth-path", help="Path to the HSVC or RVC voice checkpoint."
 )
 @click.option(
-    "--index-path", required=True, help="Full path to the index file (.index)."
+    "--index-path", default="", help="Full path to the index file (.index)."
 )
 @_infer_opts
 def tts(**kwargs):
     """Synthesise speech with TTS and apply voice conversion."""
-    result = run_tts_script(**kwargs)
-    click.echo(result[0])
+    try:
+        message, output = run_tts_script(**kwargs)
+    except (ValueError, RuntimeError, FileNotFoundError) as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{message} {output}")
 
 
 @cli.command()

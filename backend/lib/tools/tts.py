@@ -2,12 +2,27 @@ import asyncio
 import os
 import sys
 import argparse
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import edge_tts
 
 
 async def generate_tts(text: str, voice: str, rate: int, output_file: str):
     rates = f"+{rate}%" if rate >= 0 else f"{rate}%"
-    await edge_tts.Communicate(text, voice, rate=rates).save(output_file)
+    output = Path(output_file).resolve()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temp_dir:
+        encoded = Path(temp_dir) / "speech.mp3"
+        await edge_tts.Communicate(text, voice, rate=rates).save(str(encoded))
+        if output.suffix.lower() == ".wav":
+            import soundfile as sf
+
+            speech, sample_rate = sf.read(encoded, dtype="float32")
+            wav = Path(temp_dir) / "speech.wav"
+            sf.write(wav, speech, sample_rate)
+            wav.replace(output)
+        else:
+            encoded.replace(output)
 
 
 def run_tts_cli():

@@ -52,12 +52,21 @@ def process_input(file_path):
 # TTS tab
 def tts_tab():
     trigger = get_filter_trigger()
+    tts_mode = gr.Radio(
+        label=i18n("Speech Engine"),
+        choices=[
+            (i18n("Native HSVC"), "hsvc-native"),
+            (i18n("Edge TTS + HSVC"), "edge-hsvc"),
+            (i18n("Edge TTS + RVC"), "edge-rvc"),
+        ],
+        value="edge-rvc",
+    )
     with step_card(
         1,
         "Voice Model",
         i18n,
         description="Select the voice model and index file used for conversion.",
-    ):
+    ) as voice_model_card:
         with gr.Row():
             with gr.Column(scale=1, min_width=240):
                 model_file = gr.Dropdown(
@@ -112,11 +121,6 @@ def tts_tab():
                 outputs=[model_file, index_file],
             )
 
-            model_file.select(
-                fn=lambda model_file_value: match_index(model_file_value),
-                inputs=[model_file],
-                outputs=[index_file],
-            )
     with step_card(
         2,
         "Speech Input",
@@ -129,6 +133,36 @@ def tts_tab():
             choices=short_names,
             interactive=True,
             value=random.choice(short_names),
+        )
+        with gr.Column(visible=False) as native_inputs:
+            hstts_bundle = gr.File(
+                label=i18n("HSTTS Preview Bundle or Checkpoint"),
+                file_types=[".zip", ".pth"],
+                type="filepath",
+            )
+            hstts_model = gr.Textbox(
+                label=i18n("HSTTS Model Path"),
+                info=i18n("Use a local ZIP or .pth path, or leave blank to reuse the imported preview."),
+            )
+            with gr.Row():
+                hstts_language = gr.Textbox(
+                    label=i18n("Native TTS Language"),
+                    value="en",
+                    info=i18n("The preview supports en and es. Other HSTTS checkpoints can support other languages."),
+                )
+                hstts_speaker = gr.Textbox(
+                    label=i18n("Native Speaker"),
+                    placeholder=i18n("Use the checkpoint default"),
+                )
+            hstts_decoder = gr.Textbox(
+                label=i18n("HSVC Decoder"),
+                placeholder=i18n("Use the paired pretrained checkpoint"),
+                info=i18n("Optional compatible HSVC voice checkpoint or pretrained variant."),
+            )
+        hstts_bundle.change(
+            fn=lambda file: file or "",
+            inputs=[hstts_bundle],
+            outputs=[hstts_model],
         )
         tts_rate = gr.Slider(
             minimum=-100,
@@ -177,7 +211,7 @@ def tts_tab():
             value=0,
             interactive=True,
         )
-        with gr.Accordion(i18n("Advanced Settings"), open=False):
+        with gr.Accordion(i18n("Advanced Settings"), open=False) as conversion_settings:
             with gr.Accordion(i18n("Voice Matching"), open=True):
                 index_rate = gr.Slider(
                     minimum=0,
@@ -375,29 +409,47 @@ def tts_tab():
                     value=1.0,
                     interactive=True,
                 )
-            with gr.Accordion(i18n("Output Settings"), open=False):
-                output_tts_path = gr.Textbox(
-                    label=i18n("Output Path for TTS Audio"),
-                    placeholder=i18n("Enter output path"),
-                    value=os.path.join(now_dir, "assets", "audios", "tts_output.wav"),
-                    interactive=True,
-                )
-                output_rvc_path = gr.Textbox(
-                    label=i18n("Output Path for RVC Audio"),
-                    placeholder=i18n("Enter output path"),
-                    value=os.path.join(
-                        now_dir, "assets", "audios", "tts_rvc_output.wav"
-                    ),
-                    interactive=True,
-                )
-                export_format = gr.Dropdown(
-                    filterable=False,
-                    label=i18n("Export Format"),
-                    info=i18n("Select the format to export the audio."),
-                    choices=["WAV", "MP3", "FLAC", "OGG", "M4A"],
-                    value="WAV",
-                    interactive=True,
-                )
+        with gr.Accordion(i18n("Output Settings"), open=False):
+            output_tts_path = gr.Textbox(
+                label=i18n("Output Path for TTS Audio"),
+                placeholder=i18n("Enter output path"),
+                value=os.path.join(now_dir, "assets", "audios", "tts_output.wav"),
+                interactive=True,
+            )
+            output_rvc_path = gr.Textbox(
+                label=i18n("Output Path for Converted Audio"),
+                placeholder=i18n("Enter output path"),
+                value=os.path.join(
+                    now_dir, "assets", "audios", "tts_rvc_output.wav"
+                ),
+                interactive=True,
+            )
+            export_format = gr.Dropdown(
+                filterable=False,
+                label=i18n("Export Format"),
+                info=i18n("Select the format to export the audio."),
+                choices=["WAV", "MP3", "FLAC", "OGG", "M4A"],
+                value="WAV",
+                interactive=True,
+            )
+    def update_route(route):
+        native = route == "hsvc-native"
+        edge = gr.update(visible=not native)
+        return edge, edge, gr.update(visible=native), edge, edge, edge
+
+    tts_mode.change(
+        fn=update_route,
+        inputs=[tts_mode],
+        outputs=[
+            voice_model_card,
+            tts_voice,
+            native_inputs,
+            conversion_settings,
+            output_rvc_path,
+            export_format,
+        ],
+        show_progress=False,
+    )
 
     def enforce_terms(terms_accepted, *args):
         if not terms_accepted:
@@ -406,9 +458,20 @@ def tts_tab():
             return message, None
         try:
             gr.Info(i18n("Starting text-to-speech..."))
-            result = run_tts_script(*args)
+            mode, native_model, language, speaker, decoder = args[-5:]
+            result = run_tts_script(
+                *args[:-5],
+                tts_mode=mode,
+                hstts_model=native_model,
+                hstts_language=language,
+                hstts_speaker=speaker,
+                hstts_decoder=decoder,
+            )
             gr.Info(result[0])
             return result
+        except (ValueError, FileNotFoundError, RuntimeError) as error:
+            gr.Warning(str(error))
+            return str(error), None
         except Exception:
             traceback.print_exc()
             gr.Warning(
@@ -474,10 +537,23 @@ def tts_tab():
         inputs=[formant_shifting],
         outputs=[formant_qfrency, formant_timbre],
     )
-    refresh_button.click(
-        fn=change_choices,
+
+    def refresh_tts_models(model):
+        models, indexes, _, speakers, _ = change_choices(model)
+        return models, indexes, speakers
+
+    model_file.change(
+        fn=lambda model: (
+            match_index(model),
+            gr.update(choices=get_speakers_id(model), value=0),
+        ),
         inputs=[model_file],
-        outputs=[model_file, index_file, sid, sid],
+        outputs=[index_file, sid],
+    )
+    refresh_button.click(
+        fn=refresh_tts_models,
+        inputs=[model_file],
+        outputs=[model_file, index_file, sid],
     ).then(
         fn=filter_dropdowns,
         inputs=[filter_box_tts],
@@ -533,6 +609,11 @@ def tts_tab():
             formant_timbre,
             cleanup_mode,
             cleanup_strength,
+            tts_mode,
+            hstts_model,
+            hstts_language,
+            hstts_speaker,
+            hstts_decoder,
         ],
         outputs=[vc_output1, vc_output2],
     )
