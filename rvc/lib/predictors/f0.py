@@ -5,7 +5,7 @@ import torch
 from rvc.lib.predictors.chunking import extract_pitch
 import numpy as np
 import librosa
-from rvc.lib.user_config import load_config
+from rvc.lib.user_config import get_weights_dir, load_config
 
 # Defaults for the "rmvpe_high_register" section of the per-user config.json
 # (edited from the Settings tab; see assets/config_template.json).
@@ -60,7 +60,7 @@ class RMVPE:
         from rvc.lib.predictors.RMVPE import RMVPE0Predictor
 
         self.model = RMVPE0Predictor(
-            os.path.join("rvc", "models", "predictors", model_name),
+            os.path.join(get_weights_dir(), "predictors", model_name),
             device=self.device,
         )
 
@@ -193,7 +193,7 @@ class FCPE:
         self.sample_rate = sample_rate
         self.hop_size = hop_size
         self.model = spawn_infer_model_from_pt(
-            os.path.join("rvc", "models", "predictors", "fcpe.pt"),
+            os.path.join(get_weights_dir(), "predictors", "fcpe.pt"),
             self.device,
             bundled_model=True,
         )
@@ -245,7 +245,7 @@ class SWIFT:
         self.device = device
         self.sample_rate = sample_rate
         self.hop_size = hop_size
-        model_path = os.path.join("rvc", "models", "predictors", model_name)
+        model_path = os.path.join(get_weights_dir(), "predictors", model_name)
         from rvc.lib.predictors.Swift import SwiftPredictor
 
         self.model = SwiftPredictor(

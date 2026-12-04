@@ -11,7 +11,7 @@ import librosa
 from matplotlib import pyplot as plt
 
 from rvc.lib.predictors.F0Extractor import F0Extractor
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_logs_dir, get_outputs_dir
 
 
 def extract_f0_curve(
@@ -22,8 +22,15 @@ def extract_f0_curve(
 ):
     """Export a pitch plot and curve without decoding the input twice."""
     print("Extracting F0 Curve...")
-    image_path = image_path or os.path.join(get_logs_dir(), "f0_plot.png")
-    txt_path = txt_path or os.path.join(get_logs_dir(), "f0_curve.txt")
+    default_dir = (
+        get_outputs_dir()
+        if (os.environ.get("APPLIO_OUTPUTS_DIR") or "").strip()
+        else get_logs_dir()
+    )
+    image_path = image_path or os.path.join(default_dir, "f0_plot.png")
+    txt_path = txt_path or os.path.join(default_dir, "f0_curve.txt")
+    os.makedirs(os.path.dirname(os.path.abspath(image_path)), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(txt_path)), exist_ok=True)
     sr = librosa.get_samplerate(audio_path)
     hop_length = 160
 

@@ -12,6 +12,7 @@ import torch
 from assets.i18n.i18n import I18nAuto
 from assets.app_shell import step_header
 from core import run_batch_infer_script, run_infer_script
+from rvc.lib.user_config import get_models_dir, get_weights_dir
 from rvc.lib.utils import format_title
 from tabs.settings.sections.filter import get_filter_trigger, load_config_filter
 from tabs.settings.sections.restart import stop_infer
@@ -21,10 +22,19 @@ i18n = I18nAuto()
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
-model_root = os.path.join(now_dir, "logs")
+
+def _rel_or_abs(path):
+    try:
+        rel = os.path.relpath(path, now_dir)
+        return path if rel.startswith("..") else rel
+    except ValueError:
+        return path
+
+
+model_root = get_models_dir()
 audio_root = os.path.join(now_dir, "assets", "audios")
 custom_embedder_root = os.path.join(
-    now_dir, "rvc", "models", "embedders", "embedders_custom"
+    get_weights_dir(), "embedders", "embedders_custom"
 )
 
 PRESETS_DIR = os.path.join(now_dir, "assets", "presets")
@@ -32,8 +42,8 @@ FORMANTSHIFT_DIR = os.path.join(now_dir, "assets", "formant_shift")
 
 os.makedirs(custom_embedder_root, exist_ok=True)
 
-custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
-model_root_relative = os.path.relpath(model_root, now_dir)
+custom_embedder_root_relative = _rel_or_abs(custom_embedder_root)
+model_root_relative = _rel_or_abs(model_root)
 audio_root_relative = os.path.relpath(audio_root, now_dir)
 
 sup_audioext = {
@@ -96,7 +106,9 @@ def get_files(type="model"):
     best = {}
     order = 0
 
-    for root, directories, files in os.walk(model_root_relative, followlinks=True):
+    for root, directories, files in os.walk(
+        _rel_or_abs(get_models_dir()), followlinks=True
+    ):
         directories[:] = [
             name
             for name in directories
@@ -471,11 +483,12 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
     if not folder_name:
         return "Folder name must not be empty."
 
+    embedder_dir = os.path.join(get_weights_dir(), "embedders", "embedders_custom")
     folder_name = os.path.basename(folder_name)
-    target_folder = os.path.join(custom_embedder_root, folder_name)
+    target_folder = os.path.join(embedder_dir, folder_name)
 
     normalize_pathd_target_folder = os.path.abspath(target_folder)
-    normalize_pathd_custom_embedder_root = os.path.abspath(custom_embedder_root)
+    normalize_pathd_custom_embedder_root = os.path.abspath(embedder_dir)
 
     if not normalize_pathd_target_folder.startswith(
         normalize_pathd_custom_embedder_root
@@ -500,9 +513,12 @@ def refresh_formant():
 
 
 def refresh_embedders_folders():
+    embedder_dir = _rel_or_abs(
+        os.path.join(get_weights_dir(), "embedders", "embedders_custom")
+    )
     custom_embedders = [
         os.path.join(dirpath, dirname)
-        for dirpath, dirnames, _ in os.walk(custom_embedder_root_relative)
+        for dirpath, dirnames, _ in os.walk(embedder_dir)
         for dirname in dirnames
     ]
     return custom_embedders

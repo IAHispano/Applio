@@ -101,8 +101,10 @@ def apply_config_update(instance, current, message):
     )
     embedder = candidate.get("embedder_model", model.embedder_model)
     custom = candidate.get("embedder_model_custom", model.embedder_model_custom)
+    custom = resolve_logs_path(custom) if custom else custom
     if embedder == "custom" and (not custom or not os.path.exists(custom)):
         raise ValueError("Custom embedder not found")
+    candidate["embedder_model_custom"] = custom
     hubert = pipeline.hubert_model
     if embedder != model.embedder_model or custom != model.embedder_model_custom:
         hubert = load_embedding(embedder, custom)

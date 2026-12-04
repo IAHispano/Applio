@@ -2,9 +2,8 @@ import logging
 import threading
 from tensorboard import program
 
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_train_dir
 
-log_path = get_logs_dir()
 _tb_url = None
 _tb_thread = None
 _tb_ready = threading.Event()
@@ -19,7 +18,9 @@ def launch_tensorboard_pipeline():
     logging.getLogger("tensorboard").setLevel(logging.WARNING)
 
     tb = program.TensorBoard()
-    tb.configure(argv=[None, "--logdir", log_path, "--path_prefix", "/tensorboard"])
+    tb.configure(
+        argv=[None, "--logdir", get_train_dir(), "--path_prefix", "/tensorboard"]
+    )
     url = tb.launch()
     pinned = "?pinnedCards=%5B%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fd%2Ftotal%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fkl%22%7D%2C%7B%22plugin%22%3A%22scalars%22%2C%22tag%22%3A%22loss%2Fg%2Fmel%22%7D%5D"
     print(f"TensorBoard running at: {url}{pinned}")
@@ -47,7 +48,9 @@ def _start_tb():
     logging.getLogger("root").setLevel(logging.WARNING)
     logging.getLogger("tensorboard").setLevel(logging.WARNING)
     tb = program.TensorBoard()
-    tb.configure(argv=[None, "--logdir", log_path, "--path_prefix", "/tensorboard"])
+    tb.configure(
+        argv=[None, "--logdir", get_train_dir(), "--path_prefix", "/tensorboard"]
+    )
     try:
         _tb_url = tb.launch()
     except Exception as e:

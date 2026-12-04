@@ -3,6 +3,8 @@ import numpy as np
 import onnxruntime
 import torch
 
+from rvc.lib.user_config import get_weights_dir
+
 SAMPLE_RATE = 16000
 HOP = 256
 FRAME_PERIOD = HOP / SAMPLE_RATE
@@ -57,9 +59,10 @@ class SwiftPredictor:
         threads: int = None,
         spin: bool = False,
     ):
+        predictors_dir = os.path.join(get_weights_dir(), "predictors")
         if model_path is None or not os.path.exists(model_path):
             candidates = [
-                os.path.join("rvc", "models", "predictors", "swift.onnx"),
+                os.path.join(predictors_dir, "swift.onnx"),
                 os.path.join(os.path.dirname(__file__), "swift.onnx"),
             ]
             try:
@@ -77,7 +80,7 @@ class SwiftPredictor:
                     break
 
         if model_path is None or not os.path.exists(model_path):
-            target_path = os.path.join("rvc", "models", "predictors", "swift.onnx")
+            target_path = os.path.join(predictors_dir, "swift.onnx")
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
             url = "https://huggingface.co/IAHispano/Applio/resolve/main/Resources/predictors/swift.onnx"
             try:

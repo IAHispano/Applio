@@ -11,6 +11,7 @@ import torch
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
+from rvc.lib.user_config import get_models_dir, get_weights_dir
 from rvc.realtime.callbacks import AudioCallbacks
 from rvc.realtime.audio import list_audio_device, resolve_sample_rate
 from rvc.realtime.core import AUDIO_SAMPLE_RATE
@@ -21,6 +22,14 @@ from assets.app_shell import step_card
 i18n = I18nAuto()
 
 
+def _rel_or_abs(path):
+    try:
+        rel = os.path.relpath(path, now_dir)
+        return path if rel.startswith("..") else rel
+    except ValueError:
+        return path
+
+
 def progress_str(remaining, total):
     pct = max(0, min(100, int((total - remaining) / total * 100))) if total > 0 else 0
     filled = "â–ˆ" * (pct // 10)
@@ -28,15 +37,15 @@ def progress_str(remaining, total):
     return f"[{filled}{empty}] {pct}%"
 
 
-model_root = os.path.join(now_dir, "logs")
+model_root = get_models_dir()
 custom_embedder_root = os.path.join(
-    now_dir, "rvc", "models", "embedders", "embedders_custom"
+    get_weights_dir(), "embedders", "embedders_custom"
 )
 
 os.makedirs(custom_embedder_root, exist_ok=True)
 
-custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
-model_root_relative = os.path.relpath(model_root, now_dir)
+custom_embedder_root_relative = _rel_or_abs(custom_embedder_root)
+model_root_relative = _rel_or_abs(model_root)
 
 
 def normalize_path(p):
@@ -75,7 +84,7 @@ def get_files(type="model"):
     best = {}
     order = 0
 
-    for root, _, files in os.walk(model_root_relative, followlinks=True):
+    for root, _, files in os.walk(_rel_or_abs(get_models_dir()), followlinks=True):
         for file in files:
             if not file.endswith(exts):
                 continue
@@ -271,11 +280,12 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
     if not folder_name:
         return "Folder name must not be empty."
 
+    embedder_dir = os.path.join(get_weights_dir(), "embedders", "embedders_custom")
     folder_name = os.path.basename(folder_name)
-    target_folder = os.path.join(custom_embedder_root, folder_name)
+    target_folder = os.path.join(embedder_dir, folder_name)
 
     normalized_target_folder = os.path.abspath(target_folder)
-    normalized_custom_embedder_root = os.path.abspath(custom_embedder_root)
+    normalized_custom_embedder_root = os.path.abspath(embedder_dir)
 
     if not normalized_target_folder.startswith(normalized_custom_embedder_root):
         return "Invalid folder name. Folder must be within the custom embedder root directory."
@@ -293,9 +303,12 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
 
 
 def refresh_embedders_folders():
+    embedder_dir = _rel_or_abs(
+        os.path.join(get_weights_dir(), "embedders", "embedders_custom")
+    )
     custom_embedders = [
         os.path.join(dirpath, dirname)
-        for dirpath, dirnames, _ in os.walk(custom_embedder_root_relative)
+        for dirpath, dirnames, _ in os.walk(embedder_dir)
         for dirname in dirnames
     ]
     return custom_embedders

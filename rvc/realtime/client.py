@@ -127,6 +127,10 @@ async def websocket_audio(ws: WebSocket):
         params = json.loads(text)
         params["model_path"] = resolve_logs_path(params["model_path"])
         params["index_path"] = resolve_logs_path(params.get("index_path")) or ""
+        if params.get("embedder_model_custom"):
+            params["embedder_model_custom"] = resolve_logs_path(
+                params["embedder_model_custom"]
+            )
 
         block_frame = params["block_frame"]
 
