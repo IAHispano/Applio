@@ -33,8 +33,6 @@ from rvc.lib.platform import platform_config
 platform_config()
 
 import argparse
-import types
-import gradio as gr
 import pathlib
 import logging
 
@@ -88,116 +86,131 @@ if sys.platform == "win32":
 
     _pe._ProactorBasePipeTransport._call_connection_lost = _ccl_patched
 
-# Fix Gradio NoneType error when entering an invalid value
-gr.Number.preprocess = types.MethodType(
-    lambda self, payload: (
-        None
-        if payload is None
-        or (self.minimum is not None and payload < self.minimum)
-        or (self.maximum is not None and payload > self.maximum)
-        else self.round_to_precision(payload, self.precision)
-    ),
-    gr.Number,
-)
 
-# detect gradio
-GRADIO_6 = int(gr.__version__.split(".")[0]) >= 6
+def build_ui():
+    """Build the Gradio interface.
 
-# Zluda hijack
-import rvc.lib.zluda
+    Only the real main process calls this. The realtime voice changer runs in
+    a worker started with the 'spawn' method, and spawn re-runs this module in
+    the child as __mp_main__: anything at module level would run again there
+    (Gradio import, prerequisites, Discord presence, the whole UI) before the
+    worker can start converting."""
+    global Applio, my_applio, app_css, GRADIO_6
+    import types
 
-# Import Tabs
-from assets.app_shell import build_workspace, create_theme, stylesheet
-from tabs.inference.inference import inference_tab
-from tabs.train.train import train_tab
-from tabs.extra.extra import extra_tab
-from tabs.report.report import report_tab
-from tabs.download.download import download_tab
-from tabs.tts.tts import tts_tab
-from tabs.voice_blender.voice_blender import voice_blender_tab
-from tabs.plugins.plugins import plugins_tab
-from tabs.settings.settings import settings_tab
-from tabs.realtime.realtime import realtime_tab
-from tabs.tensorboard.tensorboard import tensorboard_tab
-from tabs.terminal.terminal import TERMINAL_CSS, terminal_tab
+    import gradio as gr
 
-# Run prerequisites
-from core import run_prerequisites_script
-
-run_prerequisites_script(
-    pretraineds_hifigan=True,
-    models=True,
-    exe=True,
-)
-
-# Initialize i18n
-from assets.i18n.i18n import I18nAuto
-
-i18n = I18nAuto()
-
-# Start Discord presence if enabled
-from tabs.settings.sections.presence import load_config_presence
-
-if load_config_presence():
-    from assets.discord_presence import RPCManager
-
-    RPCManager.start_presence()
-
-# Check installation
-import assets.installation_checker as installation_checker
-
-installation_checker.check_installation()
-
-# Load theme
-import assets.themes.loadThemes as loadThemes
-
-my_applio = (
-    create_theme()
-    if loadThemes.read_current_theme() in ("Applio", "ParityError/Interstellar")
-    else loadThemes.load_theme() or create_theme()
-)
-app_css = stylesheet() + TERMINAL_CSS
-
-# Define Gradio interface
-with gr.Blocks(
-    title="Applio",
-    **(
-        {
-            "theme": my_applio,
-            "css": app_css,
-            "js": (
-                (
-                    "() => {\n"
-                    + pathlib.Path(
-                        os.path.join(now_dir, "tabs", "realtime", "main.js")
-                    ).read_text()
-                    + "\n}"
-                )
-                if client_mode
-                else None
-            ),
-        }
-        if not GRADIO_6
-        else {}
-    ),
-) as Applio:
-    build_workspace(
-        {
-            "inference": inference_tab,
-            "realtime": realtime_tab,
-            "tts": tts_tab,
-            "models": download_tab,
-            "training": train_tab,
-            "blender": voice_blender_tab,
-            "audio": extra_tab,
-            "plugins": plugins_tab,
-            "settings": settings_tab,
-            "report": report_tab,
-            "tensorboard": tensorboard_tab,
-            "terminal": terminal_tab,
-        },
-        i18n,
+    # Fix Gradio NoneType error when entering an invalid value
+    gr.Number.preprocess = types.MethodType(
+        lambda self, payload: (
+            None
+            if payload is None
+            or (self.minimum is not None and payload < self.minimum)
+            or (self.maximum is not None and payload > self.maximum)
+            else self.round_to_precision(payload, self.precision)
+        ),
+        gr.Number,
     )
+
+    # detect gradio
+    GRADIO_6 = int(gr.__version__.split(".")[0]) >= 6
+
+    # Zluda hijack
+    import rvc.lib.zluda
+
+    # Import Tabs
+    from assets.app_shell import build_workspace, create_theme, stylesheet
+    from tabs.inference.inference import inference_tab
+    from tabs.train.train import train_tab
+    from tabs.extra.extra import extra_tab
+    from tabs.report.report import report_tab
+    from tabs.download.download import download_tab
+    from tabs.tts.tts import tts_tab
+    from tabs.voice_blender.voice_blender import voice_blender_tab
+    from tabs.plugins.plugins import plugins_tab
+    from tabs.settings.settings import settings_tab
+    from tabs.realtime.realtime import realtime_tab
+    from tabs.tensorboard.tensorboard import tensorboard_tab
+    from tabs.terminal.terminal import TERMINAL_CSS, terminal_tab
+
+    # Run prerequisites
+    from core import run_prerequisites_script
+
+    run_prerequisites_script(
+        pretraineds_hifigan=True,
+        models=True,
+        exe=True,
+    )
+
+    # Initialize i18n
+    from assets.i18n.i18n import I18nAuto
+
+    i18n = I18nAuto()
+
+    # Start Discord presence if enabled
+    from tabs.settings.sections.presence import load_config_presence
+
+    if load_config_presence():
+        from assets.discord_presence import RPCManager
+
+        RPCManager.start_presence()
+
+    # Check installation
+    import assets.installation_checker as installation_checker
+
+    installation_checker.check_installation()
+
+    # Load theme
+    import assets.themes.loadThemes as loadThemes
+
+    my_applio = (
+        create_theme()
+        if loadThemes.read_current_theme() in ("Applio", "ParityError/Interstellar")
+        else loadThemes.load_theme() or create_theme()
+    )
+    app_css = stylesheet() + TERMINAL_CSS
+
+    # Define Gradio interface
+    with gr.Blocks(
+        title="Applio",
+        **(
+            {
+                "theme": my_applio,
+                "css": app_css,
+                "js": (
+                    (
+                        "() => {\n"
+                        + pathlib.Path(
+                            os.path.join(now_dir, "tabs", "realtime", "main.js")
+                        ).read_text()
+                        + "\n}"
+                    )
+                    if client_mode
+                    else None
+                ),
+            }
+            if not GRADIO_6
+            else {}
+        ),
+    ) as Applio:
+        build_workspace(
+            {
+                "inference": inference_tab,
+                "realtime": realtime_tab,
+                "tts": tts_tab,
+                "models": download_tab,
+                "training": train_tab,
+                "blender": voice_blender_tab,
+                "audio": extra_tab,
+                "plugins": plugins_tab,
+                "settings": settings_tab,
+                "report": report_tab,
+                "tensorboard": tensorboard_tab,
+                "terminal": terminal_tab,
+            },
+            i18n,
+        )
+    return Applio
 
 
 def launch_gradio(server_name: str, server_port: int) -> None:
@@ -274,6 +287,7 @@ def launch_gradio(server_name: str, server_port: int) -> None:
 
 
 if __name__ == "__main__":
+    build_ui()
     port = _args.port
     server = _args.server_name
 
