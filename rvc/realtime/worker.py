@@ -7,6 +7,9 @@ from queue import Empty, Full
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
+# The worker is a spawned process and no longer re-runs app.py, so apply the
+# ZLUDA torch patches here, before the conversion engine is imported.
+import rvc.lib.zluda  # noqa: F401
 from rvc.realtime.core import VoiceChanger, AUDIO_SAMPLE_RATE
 
 
