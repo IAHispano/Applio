@@ -323,7 +323,7 @@
     "Reverb Room Size": "混响空间大小",
     "Reverb Wet Gain": "混响湿声增益",
     "Reverb Width": "混响宽度",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "保护独特的辅音和呼吸声，以防止电声撕裂和其他杂音。将参数拉到最大值 0.5 可提供全面保护。然而，降低此值可能会减少保护程度，但可能减轻索引效应。",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "数值越低，索引对清辅音和呼吸声的影响就越小，转换时也就越容易保留这些声音的原貌。设为 0.0 时保护效果最强，设为 0.5 时关闭保护。",
     "Sample Rate": "采样率",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "用于音频流传输的采样率。如果驱动程序报告的采样率不正确（例如 48000 Hz 而非 44100 Hz），请在此处覆盖。",
     "Sampling Rate": "采样率",

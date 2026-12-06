@@ -204,7 +204,7 @@ def tts_tab():
                     maximum=0.5,
                     label=i18n("Protect Voiceless Consonants"),
                     info=i18n(
-                        "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect."
+                        "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5."
                     ),
                     value=0.5,
                     interactive=True,

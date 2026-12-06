@@ -323,7 +323,7 @@
     "Reverb Room Size": "Yankı Oda Büyüklüğü",
     "Reverb Wet Gain": "Yankı Islak Kazanç",
     "Reverb Width": "Yankı Genişliği",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "Elektro-akustik yırtılmayı ve diğer yapaylıkları önlemek için belirgin ünsüzleri ve nefes seslerini koruyun. Parametreyi maksimum 0.5 değerine çekmek kapsamlı koruma sağlar. Ancak, bu değeri düşürmek koruma derecesini azaltabilirken potansiyel olarak indeksleme etkisini hafifletebilir.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "Değeri düşürmek, indeksin ötümsüz ünsüzler ve nefes sesleri üzerindeki etkisini azaltır. Böylece bu sesler dönüştürme sırasında daha iyi korunur. Koruma 0,0 değerinde en güçlü düzeydedir ve 0,5 değerinde kapanır.",
     "Sample Rate": "Örnekleme Hızı",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "Ses akışı için kullanılan örnekleme hızı. Sürücü yanlış bir hız bildirirse bunu geçersiz kıl (örn. 44100 Hz yerine 48000 Hz).",
     "Sampling Rate": "Örnekleme Hızı",

@@ -323,7 +323,7 @@
     "Reverb Room Size": "リバーブのルームサイズ",
     "Reverb Wet Gain": "リバーブのウェットゲイン",
     "Reverb Width": "リバーブのウィドス",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "特徴的な子音や呼吸音を保護し、電気音響的な音割れやその他のアーティファクトを防ぎます。パラメータを最大値の0.5にすると、包括的な保護が得られます。ただし、この値を下げると保護の度合いが低下する可能性がありますが、インデックス効果を緩和できる場合があります。",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "値を下げるほど、無声子音や息の音に対するインデックスの影響が弱まり、変換時に元の音が残りやすくなります。保護は 0.0 で最も強くなり、0.5 でオフになります。",
     "Sample Rate": "サンプルレート",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "オーディオストリーミングに使用するサンプルレートです。ドライバーが誤った値を返すことがあるため、実際に設定されているサンプルレートを指定してください。",
     "Sampling Rate": "サンプリングレート",

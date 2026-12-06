@@ -328,7 +328,7 @@
     "Reverb Room Size": "Tamaño de la Sala de la Reverb",
     "Reverb Wet Gain": "Ganancia Húmeda de la Reverb",
     "Reverb Width": "Anchura de la Reverb",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "Protege las consonantes sordas y los sonidos de respiración para prevenir el desgarro electroacústico y otros artefactos. Llevar el parámetro a su valor máximo de 0.5 ofrece una protección completa. Sin embargo, reducir este valor puede disminuir el grado de protección mientras que potencialmente mitiga el efecto de la indexación.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "Los valores más bajos reducen la influencia del índice sobre las consonantes sordas y los sonidos de la respiración, lo que ayuda a conservarlos durante la conversión. La protección es máxima en 0,0 y se desactiva en 0,5.",
     "Sample Rate": "Frecuencia de muestreo",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "Frecuencia de muestreo utilizada para la transmisión de audio. Anula esto si el controlador reporta una frecuencia incorrecta (p. ej. 48000 Hz en lugar de 44100 Hz).",
     "Sampling Rate": "Tasa de Muestreo",
