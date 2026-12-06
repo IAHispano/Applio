@@ -323,7 +323,7 @@
     "Reverb Room Size": "Hall-Raumgröße",
     "Reverb Wet Gain": "Hall-Nassverstärkung",
     "Reverb Width": "Hall-Breite",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "Schützen Sie ausgeprägte Konsonanten und Atemgeräusche, um elektroakustisches Reißen und andere Artefakte zu verhindern. Das Setzen des Parameters auf seinen Maximalwert von 0.5 bietet umfassenden Schutz. Eine Verringerung dieses Wertes kann jedoch den Schutzumfang verringern und gleichzeitig möglicherweise den Indexierungseffekt abschwächen.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "Niedrigere Werte verringern den Einfluss des Index auf stimmlose Konsonanten und Atemgeräusche. Dadurch bleiben diese bei der Umwandlung besser erhalten. Bei 0,0 ist der Schutz am stärksten, bei 0,5 ist er ausgeschaltet.",
     "Sample Rate": "Abtastrate",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "Abtastrate für den Audio-Stream. Ändere diesen Wert, wenn der Treiber eine falsche Rate meldet (z.B. 48000 Hz statt 44100 Hz).",
     "Sampling Rate": "Abtastrate",
