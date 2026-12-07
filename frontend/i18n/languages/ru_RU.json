@@ -323,7 +323,7 @@
     "Reverb Room Size": "Размер комнаты реверберации",
     "Reverb Wet Gain": "Уровень обработанного сигнала реверберации",
     "Reverb Width": "Ширина реверберации",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "Защита отчётливых согласных и звуков дыхания для предотвращения электроакустических разрывов и других артефактов. Установка параметра на максимальное значение 0.5 обеспечивает всестороннюю защиту. Однако уменьшение этого значения может снизить степень защиты, потенциально ослабляя эффект индексации.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "Чем ниже значение, тем слабее индекс влияет на глухие согласные и звуки дыхания. Это помогает сохранить их исходное звучание при преобразовании. При 0,0 защита максимальна, а при 0,5 отключена.",
     "Sample Rate": "Частота дискретизации",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "Частота дискретизации, используемая для аудиопотока. Измените это, если драйвер сообщает неверную частоту (например, 48000 Гц вместо 44100 Гц).",
     "Sampling Rate": "Частота дискретизации",

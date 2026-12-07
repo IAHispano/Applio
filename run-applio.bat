@@ -20,6 +20,7 @@ if not exist env (
 )
 
 set "PYTHONNOUSERSITE=1"
+echo Applio is starting, please wait...
 env\python.exe app.py --open
 echo.
 pause

@@ -323,7 +323,7 @@
     "Reverb Room Size": "Ukuran Ruangan Reverb",
     "Reverb Wet Gain": "Gain Basah Reverb",
     "Reverb Width": "Lebar Reverb",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "Lindungi konsonan yang berbeda dan suara napas untuk mencegah robekan elektro-akustik dan artefak lainnya. Menarik parameter ke nilai maksimum 0.5 menawarkan perlindungan komprehensif. Namun, mengurangi nilai ini mungkin menurunkan tingkat perlindungan sambil berpotensi mengurangi efek pengindeksan.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "Semakin rendah nilainya, semakin kecil pengaruh indeks pada konsonan tak bersuara dan bunyi napas. Ini membantu mempertahankan bunyi aslinya saat konversi. Perlindungan paling kuat pada 0,0 dan dinonaktifkan pada 0,5.",
     "Sample Rate": "Laju Sampel",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "Laju sampel yang digunakan untuk streaming audio. Timpa ini jika driver melaporkan laju yang salah (mis. 48000 Hz bukan 44100 Hz).",
     "Sampling Rate": "Laju Sampel",

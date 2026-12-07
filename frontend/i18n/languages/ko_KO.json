@@ -323,7 +323,7 @@
     "Reverb Room Size": "리버브 룸 크기",
     "Reverb Wet Gain": "리버브 웻 게인",
     "Reverb Width": "리버브 너비",
-    "Safeguard distinct consonants and breathing sounds to prevent electro-acoustic tearing and other artifacts. Pulling the parameter to its maximum value of 0.5 offers comprehensive protection. However, reducing this value might decrease the extent of protection while potentially mitigating the indexing effect.": "전자음 같은 찢어짐이나 기타 잡음을 방지하기 위해 뚜렷한 자음과 숨소리를 보호합니다. 매개변수를 최댓값인 0.5로 설정하면 포괄적인 보호를 제공합니다. 그러나 이 값을 줄이면 보호 수준은 감소하지만 인덱싱 효과를 완화할 수 있습니다.",
+    "Lower values reduce the index’s influence on voiceless consonants and breath sounds, helping preserve them during conversion. Protection is strongest at 0.0 and off at 0.5.": "값을 낮출수록 무성 자음과 숨소리에 인덱스가 덜 반영되어 원래 소리를 보존하는 데 도움이 됩니다. 0.0에서 보호가 가장 강하고, 0.5에서는 꺼집니다.",
     "Sample Rate": "샘플 레이트",
     "Sample rate used for audio streaming. Specify the actual sample rate configured on your device, as drivers may report incorrect values.": "오디오 스트리밍에 사용되는 샘플 레이트입니다. 드라이버가 잘못된 레이트를 보고하는 경우 이를 재정의하세요 (예: 44100 Hz 대신 48000 Hz).",
     "Sampling Rate": "샘플링 레이트",

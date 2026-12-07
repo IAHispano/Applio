@@ -287,7 +287,10 @@ footer:not(.applio-footer) { display: none !important; }
 .applio-page .loading-overlay { background: rgba(9,9,11,.72) !important; backdrop-filter: blur(2px); }
 .applio-page .loading-overlay .loading-text { color: var(--app-muted) !important; font-size: 12px !important; }
 .applio-page .loader { width: 18px !important; height: 18px !important; margin: 12px !important; padding: 0 !important; border-radius: 50% !important; background: none !important; box-shadow: none !important; scale: 1 !important; border: 2px solid rgba(255,255,255,.16) !important; border-top-color: #f5f5f5 !important; animation: applio-spin .8s linear infinite !important; }
-.applio-output-row, .applio-f0-results { display: grid !important; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.applio-output-row, .applio-f0-results { display: grid !important; gap: 16px; align-items: stretch; }
+/* The sidebar can leave the audio controls less room than the viewport suggests. */
+.applio-output-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 272px), 1fr)); }
+.applio-f0-results { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .applio-output-row > .block, .applio-output-row > .form { min-width: 0 !important; min-height: 152px; align-self: stretch; }
 .applio-output-row > .form { background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 12px; }
 .applio-output-row > .form > .block { border: 0; padding: 10px 12px !important; }
@@ -362,7 +365,7 @@ html { scrollbar-gutter: stable; }
   #applio-navigation .applio-nav-group { display: contents; }
   .applio-nav-heading, .applio-sidebar-footer { display: none; }
   #applio-sidebar button.applio-nav-item { min-width: 0; min-height: 42px; font-size: 11px; padding: 8px; gap: 6px; }
-  #applio-content { margin-left: 0; padding: 24px 16px 16px; }
+  #applio-content { width: 100%; box-sizing: border-box; margin-left: 0; padding: 24px 16px 16px; }
   .applio-page-heading { gap: 10px; }
   .applio-page-heading h1 { font-size: 24px; }
   .applio-page-heading a { font-size: 10px; }
@@ -371,4 +374,9 @@ html { scrollbar-gutter: stable; }
 @media (prefers-reduced-motion: reduce) { .applio-page button { transition: none; } .applio-page .progress-level::before, .applio-page .loading-spinner, .applio-page span.spinner, .applio-page .loader { animation: none !important; } }
 @media (max-width: 680px) {
   .applio-output-row, .applio-f0-results { grid-template-columns: minmax(0, 1fr); }
+}
+@media (pointer: coarse) {
+  /* iOS Safari zooms when an editable form field uses a font smaller than 16px. */
+  #applio-page-inference input:is([type="text"], [type="number"]):not([readonly]),
+  #applio-page-inference textarea:not([readonly]) { font-size: 16px !important; }
 }
