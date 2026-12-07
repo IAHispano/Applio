@@ -11,9 +11,9 @@ def main():
     hsvc_main(
         [
             "--base-package",
-            "models/pretraineds/hsvc/hsvc_base_48k.pth",
+            "models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth",
             "--base-discriminator",
-            "models/pretraineds/hsvc/hsvc_base_48k_d.pth",
+            "models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M_d.pth",
             *sys.argv[1:],
         ]
     )

@@ -2,7 +2,7 @@
 
 **HSVC** (*Harmonic-Spectral Voice Conversion*) is Applio's native 48 kHz voice conversion architecture designed as a modern, real-time-capable counterpart to classic RVC v2 (both architectures remain available side-by-side in training, and inference/realtime auto-detect checkpoints automatically).
 
-The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/fee23fd234264a6283d371f76222a47ae1184366/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, cross-version trade-offs (`v1`/`v2`/`v3`), and limitations.
+The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/21e79efba72fa1ca3ca3b99caa80f20bf3c5c652/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, cross-version trade-offs (`v1`/`v2`/`v3`/`v4`/`v4.1`), and limitations.
 
 ---
 
@@ -54,32 +54,35 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 
 ---
 
-## Pretrained Model Info (`HSVC-Base-48k v3`)
+## Pretrained Model Info (`HSVC-Base-48k v4.1`)
 
 | Property | Value |
 |---|---|
-| **Architecture / Version** | `hsvc` (`v3`, `v3.1-5k` polish), `48000 Hz` base (`24k / 32k / 40k / 44.1k / 48k`), ContentVec (768-d), `use_spec_res=False` |
-| **Parameters** | Generator `21.33M` (`18.46M` core + `661`-slot timbre bank · `81.5 MB` FP32 / `40.8 MB` FP16) · Discriminator `10.99M` (`42.0 MB`) |
-| **Pretraining Corpus** | [`blaise-tk/hsvc-48k-flac-756h`](https://huggingface.co/datasets/blaise-tk/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,463` clips) across `597` speakers & singers in `15` languages (`22` held-out source speaker IDs), preprocessed with `45 Hz` HPF, active-RMS calibration, and hybrid (`RMVPE + SwiftF0`) pitch |
-| **Training Schedule** | `355,000 steps` (`250k` Stage-1 + `100k` Stage-2 swap-hardened discriminator/4–8 kHz/F0-fundamental fixes + `5k` `v3.1` polish with `content_anchor_weight=14.0`, `hinge=0.89`, `[-12, +4] dB` gain aug, quiet clips restored, `sub_f0=0.5`) |
-| **Expected Local Path** | `models/pretraineds/hsvc/hsvc_base_48k.pth` & `hsvc_base_48k_d.pth` |
-| **HuggingFace Release / Dev** | [`IAHispano/HSVC-Base-48k_v3_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v3_21M) (default in `https://huggingface.co/IAHispano/Applio/resolve/main/Resources/hsvc/`, override via `APPLIO_HSVC_PRETRAIN_URL`; legacy `v2` preserved in [`IAHispano/HSVC-Base-48k_v2_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v2_21M)) |
+| **Architecture / Version** | `hsvc` (`v4.1`, `48000_v4_spec`, 15k peak), `48000 Hz` base (`16k–48k Hz`), ContentVec (768-d), `Spec2D` + `soft_headroom_limit` (`±0.85` linear knee), `use_spec_res=False` |
+| **Parameters** | Generator `21.80M` (`83.2 MiB` FP32 / `41.7 MiB` FP16, `768` speaker slots) · Discriminator `5.06M` 12-head `MultiDomainSANDiscriminator` (`19.4 MiB`, `54%` smaller than v3) |
+| **Pretraining Corpus** | [`IAHispano/hsvc-48k-flac-756h`](https://huggingface.co/datasets/IAHispano/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,463` clips) across `597` speakers & singers in `15` languages (`22` held-out source speaker IDs), preprocessed with `45 Hz` HPF, active-RMS calibration, and hybrid (`RMVPE + SwiftF0`) pitch |
+| **Training Objective** | `12`-head SAN (`5` MPD + `3` compressed MRD + `3` HF Phase + `1` Hilbert Envelope) + `HarmonicPeakValleyLoss` + cross-speaker `swap_contrast_loss` + `SubbandEnvelopeLoss` + `45 Hz` HPF + hinged ContentVec anchor (`12.0 / 0.88`) |
+| **Expected Local Path** | `models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth` & `HSVC-Base-48k_v4.1_21M_d.pth` |
+| **HuggingFace Release / Dev** | [`IAHispano/HSVC-Base-48k_v4.1_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v4.1_21M) (default in `https://huggingface.co/IAHispano/Applio/resolve/main/Resources/hsvc/`, override via `APPLIO_HSVC_PRETRAIN_URL`; legacy `v3` & `v2` preserved in [`IAHispano/HSVC-Base-48k_v3_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v3_21M) and [`IAHispano/HSVC-Base-48k_v2_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v2_21M)) |
 
-### Checksums (`HSVC-Base-48k_v3_21M`, default)
-- `HSVC-Base-48k_v3_21M.pth` (`hsvc_base_48k.pth`, FP32, 81.5 MB): `e1830f95e40791cf08e41da503dbdd99c6b5a232024f6c473f0cfa370c857327`
-- `HSVC-Base-48k_v3_21M_fp16.pth` (`hsvc_base_48k_fp16.pth`, FP16, 40.8 MB): `a913e645fa1ce7f146cdbca5eca4dc35464bdc2e6de1cb8368de53e40dc0e0c7`
-- `HSVC-Base-48k_v3_21M_d.pth` (`hsvc_base_48k_d.pth`, Disc, 42.0 MB): `85ab8d911fe2068c89b344242fc970687dd6b77dd562ffb87a0afdd2780067e6`
+### Checksums (`HSVC-Base-48k_v4.1_21M`, default)
+- `HSVC-Base-48k_v4.1_21M.pth` (FP32, 83.2 MiB): `55c4b44d165310a2530fea68bc18a07c6c7cb82db2f709afb9a12405b0c3cc94`
+- `HSVC-Base-48k_v4.1_21M_fp16.pth` (FP16, 41.7 MiB): `acc437c8e4cb065f546d1428e0174ab270f2122f28c4239ce188ce503b81c9ce`
+- `HSVC-Base-48k_v4.1_21M_d.pth` (12-head SAN Disc, 19.4 MiB): `ce702d965d3885d99aa2acfe27c0d5ae7261af18ee792b69f7367d360fe559d1`
 
 <details>
-<summary>Legacy v2 Checksums (<code>HSVC-Base-48k_v2_21M</code>, step 156k)</summary>
+<summary>Legacy v3 &amp; v2 Checksums (<code>HSVC-Base-48k_v3_21M</code> / <code>v2_21M</code>)</summary>
 
-- `HSVC-Base-48k_v2_21M.pth` (FP32, 81.5 MB): `8d3cbf8ea14377e404ccd84c0c7a470686371d5e223f86a1aed52dd77e3d467c`
-- `HSVC-Base-48k_v2_21M_fp16.pth` (FP16, 40.8 MB): `48943469f97206ea8cf72cba1ed48f228cd58f3a4aa3cb6459e31f5589bd20a1`
-- `HSVC-Base-48k_v2_21M_d.pth` (Disc, 42.0 MB): `834deec81f2d7d28e5e800c43ce8f5602bd6291774d607c7b83c80758c2f132d`
+- `HSVC-Base-48k_v3_21M.pth` (FP32, 81.5 MiB): `e1830f95e40791cf08e41da503dbdd99c6b5a232024f6c473f0cfa370c857327`
+- `HSVC-Base-48k_v3_21M_fp16.pth` (FP16, 40.8 MiB): `a913e645fa1ce7f146cdbca5eca4dc35464bdc2e6de1cb8368de53e40dc0e0c7`
+- `HSVC-Base-48k_v3_21M_d.pth` (Disc, 42.0 MiB): `85ab8d911fe2068c89b344242fc970687dd6b77dd562ffb87a0afdd2780067e6`
+- `HSVC-Base-48k_v2_21M.pth` (FP32, 81.5 MiB): `8d3cbf8ea14377e404ccd84c0c7a470686371d5e223f86a1aed52dd77e3d467c`
+- `HSVC-Base-48k_v2_21M_fp16.pth` (FP16, 40.8 MiB): `48943469f97206ea8cf72cba1ed48f228cd58f3a4aa3cb6459e31f5589bd20a1`
+- `HSVC-Base-48k_v2_21M_d.pth` (Disc, 42.0 MiB): `834deec81f2d7d28e5e800c43ce8f5602bd6291774d607c7b83c80758c2f132d`
 
 </details>
 
-> **v3 vs v2 trade-off:** Across the 810-conversion benchmark ([`BENCHMARK_V3_1.md`](../../../tests/benchmark/BENCHMARK_V3_1.md)), `v3` statistically ties `v2` overall (`70.0` vs `70.2`, Wilcoxon Holm-Bonferroni) while improving Pitch F1 (`0.797` vs `0.780`, `-1.7c`), speaker shift (`+0.076` vs `+0.066`), 200 Hz sweep comb (`0.41` vs `1.41 dB`), `unseen_uk` (`+2.4`), `unseen_spanish` (`+1.8`), `mic_bandlimit` (`+1.2`), and clean 30-epoch single-speaker fine-tuning (`p225`: `74.84` vs `74.07`, `1` vs `5` HF clicks). Legacy `v2` remains available for heavily noisy un-denoised microphones or whispered inputs.
+> **v4.1 vs v3/v4:** Across the 23-configuration / 18,630-evaluation `vc-benchmark` suite, `v4.1 (15k)` achieves **`69.9 ± 1.0` VC Score (`15–1` wins–losses)**, statistically beating `v3 (350k)` (`69.5`) and outperforming `v4` (`LinearFIRVocoder`, `66.7–67.3`) by `+2.6 to +3.2` points, while delivering `+5.1 dB` richer 8–20 kHz harmonic extension (`-19.9 / -18.3 dB`), `81.7× RT` offline, `10.2 ms` 80 ms streaming, `1,631 MB` offline / `979 MB` streaming VRAM, and stronger 30-epoch single-speaker fine-tuning on `p225` high-pitch singing (`+2.1` to `+2.6` VC Score, `+0.028` to `+0.072` WavLM-SV Target vs. 100-epoch `v3`).
 
 ### Quick Usage
 - **WebUI Train:** Select `Architecture → HSVC` in the Train tab and pick any target sampling rate (`32000`, `40000`, `44100`, or `48000 Hz`). The single `hsvc_base_48k.pth` pretrained automatically adapts to your chosen rate.
