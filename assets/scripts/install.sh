@@ -112,7 +112,7 @@ prepare_install() {
             create_venv
         else
             chmod +x run-applio.sh
-            exec ./run-applio.sh run
+            exec sh ./run-applio.sh run
         fi
     else
         create_venv
@@ -161,7 +161,7 @@ finish() {
     log_message "##########"
     log_message "Applio has been successfully installed. Starting Applio..."
     log_message "##########"
-    exec ./run-applio.sh run
+    exec sh ./run-applio.sh run
 }
 
 # Main script execution
