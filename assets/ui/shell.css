@@ -154,6 +154,11 @@ footer:not(.applio-footer) { display: none !important; }
 .applio-page .tab-container[role="tablist"] button { color: var(--app-muted); padding: 8px 14px; font-size: 12px; border: 0; border-radius: 7px 7px 0 0; }
 .applio-page .tab-container[role="tablist"] button.selected { color: var(--app-heading); border-bottom: 2px solid white; background: rgba(255,255,255,.05); }
 .applio-card { background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 12px; padding: 20px !important; gap: 16px; }
+.applio-card .applio-tts-voice,
+.applio-card .applio-tts-voice .wrap {
+  width: 100% !important;
+  min-width: 0 !important;
+}
 .applio-card .form { border: 0; overflow: visible !important; }
 .applio-card .form > .block { padding: 0 !important; border: 0 !important; background: transparent; }
 .applio-card .block:has(> label.checkbox-container) { padding: 1px 2px !important; overflow: visible !important; }
