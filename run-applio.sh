@@ -13,11 +13,18 @@ case "$1" in
     *) choice="$1"; shift ;;
 esac
 
+# First launch: no environment yet, so install and then start Applio.
+if [ -z "$choice" ] && [ ! -f .venv/bin/activate ]; then
+    echo "No installation detected. Installing Applio..."
+    bash assets/scripts/install.sh || exit 1
+    choice=run
+fi
+
 if [ -z "$choice" ]; then
     echo "Applio"
     echo
     echo "  1) Run Applio (default)"
-    echo "  2) Install"
+    echo "  2) Reinstall"
     echo "  3) Tensorboard"
     echo
     printf "Select an option [1]: "
@@ -40,7 +47,7 @@ case "$choice" in
         echo "Applio is starting, please wait..."
         exec python app.py --open "$@"
         ;;
-    2|install)
+    2|install|reinstall)
         exec bash assets/scripts/install.sh "$@"
         ;;
     3|tensorboard)

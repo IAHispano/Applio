@@ -45,9 +45,7 @@ echo Installation time: %hours% hours, %minutes% minutes, %seconds% seconds.
 echo.
 
 echo Applio has been installed successfully!
-echo To start Applio, please run 'run-applio.bat'.
 echo.
-pause
 exit /b 0
 
 :cleanup

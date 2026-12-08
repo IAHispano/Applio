@@ -159,9 +159,9 @@ create_venv() {
 finish() {
     # clear
     log_message "##########"
-    log_message "Applio has been successfully installed. Run the file run-applio.sh to start the web interface!"
+    log_message "Applio has been successfully installed. Starting Applio..."
     log_message "##########"
-    exit 0
+    exec ./run-applio.sh run
 }
 
 # Main script execution
