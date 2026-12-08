@@ -1,0 +1,56 @@
+# Applio / HSVC Voice-to-Voice Conversion Benchmark Suite
+
+Reproducible, statistically rigorous benchmark framework for evaluating Voice Conversion (VC) and Singing Voice Conversion (SVC) models — modeled after [`lars76/pitch-benchmark`](https://github.com/lars76/pitch-benchmark).
+
+## What It Benchmarks
+
+### 1. Multi-Corpus Unseen Evaluation (9 Disjoint Corpora + Acoustic Stress)
+All test clips come from **strictly disjoint unseen holdout speakers** (zero training overlap):
+- `unseen_vctk`: English multi-accent studio speech
+- `unseen_ears_speech`: Anechoic expressive & neutral speech
+- `unseen_ears_whisper`: Pure whispering (tests aperiodic / breath synthesis)
+- `unseen_ears_shout`: Yelling / shouting (tests high-energy dynamics & clipping resilience)
+- `unseen_spanish`: Latin American Spanish speech
+- `unseen_uk`: UK & Ireland regional dialects
+- `unseen_gtsinger`: Multilingual singing (`EN`, `ES`, `JA`)
+- `unseen_m4singer`: Mandarin lyrical singing
+- `unseen_vocalset`: Singing vocal techniques (vibrato, falsetto, belt, trill, breathy)
+- **Acoustic Stress Probes**: Pure digital silence (`2.0s` → `Silence Floor dBFS`) and `80 Hz – 16 kHz` logarithmic sweep (`200 Hz STFT Comb Prominence dB` + `8–20 kHz HF Bandwidth Retention`).
+
+### 2. Clean + Degraded Recording Conditions
+Every clip is evaluated deterministically across **5 acoustic conditions**:
+- `clean`: Original 48 kHz studio audio
+- `noisy_snr15`: Additive 1/f pink noise at `+15 dB` SNR
+- `reverb_room`: Synthetic room impulse response (`RT60 ≈ 0.35s`)
+- `mic_bandlimit`: Consumer headset/microphone bandpass (`250 Hz – 7.5 kHz`)
+- `quiet_m12db`: `-12 dB` input attenuation (tests whisper & silence-gate stability)
+
+### 3. Objective Metrics & Statistical Rigor
+- **Phonetic Preservation (`CV Phonetic ↑`)**: Active-frame masked ContentVec cosine similarity against the clean source.
+- **Pitch Accuracy (`Pitch F1@50c ↑`, `F0 Cents ↓`)**: Exact `lars76/pitch-benchmark` F1 score within a 50-cent threshold + median absolute cents error on mutually voiced 10 ms frames.
+- **Dynamics Preservation (`RMS Corr ↑`)**: 10 ms Log-RMS Pearson correlation.
+- **Speaker Conversion (`SV Target ↑`, `SV Shift ↑`)**: Independent pretrained 7,000-speaker `microsoft/wavlm-base-plus-sv` cosine similarity to real target speaker reference audio vs source audio (`SV Shift = SV_target − SV_source`).
+- **Composite VC Score (`0–100 ↑`)**: Weighted summary (`35%` Phonetics, `25%` Pitch F1@50c, `15%` Dynamics, `25%` Speaker Conversion).
+- **Confidence Intervals & Significance**: Seeded non-parametric **bootstrap 95% CIs** (`1,000` resamples) and pairwise two-sided **Wilcoxon signed-rank tests with Holm-Bonferroni correction** (`α = 0.05`) reporting `Beats ↑ / Loses ↓ / Undet.`.
+- **Speed & Realtime Latency (`speed.py`)**: Median ± MAD offline `×RT` across 5 timed rounds, live `80 ms` streaming chunk latency (`p50 / p95 / max ms`), peak GPU VRAM, and parameter / FP16 size.
+
+---
+
+## Quick Start
+
+### 1. Fast CPU Self-Test (No GPU or Checkpoints Needed)
+```bash
+python -m tests.benchmark.run --synthetic --device cpu --no-contentvec --no-rmvpe --no-wavlm-sv --results-dir /tmp/hsvc_bench_smoke
+python -m tests.benchmark.speed --synthetic --device cpu --threads 1 --results-dir /tmp/hsvc_bench_smoke
+python -m tests.benchmark.report --results-dir /tmp/hsvc_bench_smoke --output /tmp/hsvc_bench_smoke/BENCHMARK.md
+```
+
+### 2. Full GPU Showdown (`HSVC-Base-48k v3` vs `v2` vs `v1`)
+```bash
+python -m tests.benchmark.run --config tests/benchmark/configs/hsvc_v3_1_showdown.json --results-dir tests/benchmark/results/hsvc_v3_1_showdown
+python -m tests.benchmark.speed --config tests/benchmark/configs/hsvc_v3_1_showdown.json --results-dir tests/benchmark/results/hsvc_v3_1_showdown
+python -m tests.benchmark.report --results-dir tests/benchmark/results/hsvc_v3_1_showdown --output tests/benchmark/BENCHMARK_V3_1.md
+```
+
+### 3. Adding Any New Voice Conversion Model
+Register an entry in a JSON config (`kind`: `"hsvc"`, `"rvc"`, `"passthru"`, or add a 15-line `VCModelRunner` subclass in `tests/benchmark/runners.py`), then re-run `run.py`, `speed.py`, and `report.py`. Previous models' `.jsonl` results are cached automatically and skipped on re-runs.

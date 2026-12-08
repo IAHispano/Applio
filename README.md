@@ -21,8 +21,6 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/IAHispano/Applio-Plugins" target="_blank">🛒 Plugins</a>
-  •
   <a href="https://huggingface.co/IAHispano/Applio/tree/main/Compiled" target="_blank">📦 Compiled</a>
   •
   <a href="https://applio.org/playground" target="_blank">🎮 Playground</a>
@@ -31,9 +29,6 @@
   •
   <a href="https://colab.research.google.com/github/iahispano/applio/blob/main/assets/Applio_NoUI.ipynb" target="_blank">🔎 Google Colab (No UI)</a>
 </p>
-
-> [!NOTE]  
-> Applio will no longer receive frequent updates. Going forward, development will focus mainly on security patches, dependency updates, and occasional feature improvements. This is because the project is already stable and mature with limited room for further improvements.
 
 ## Introduction
 
@@ -61,15 +56,18 @@ By using the official version of Applio, you accept full responsibility for comp
 
 Run the installation script based on your operating system:
 
-- **Windows:** Double-click `run-install.bat`.
-- **Linux/macOS:** Execute `run-install.sh`.
+- **Windows:** Double-click `run-applio.bat` and choose **Install**.
+- **Linux/macOS:** Run `./run-applio.sh install`.
 
 ### 2. Running Applio
 
 Start Applio using:
 
-- **Windows:** Double-click `run-applio.bat`.
-- **Linux/macOS:** Run `run-applio.sh`.
+- **Windows:** Double-click `run-applio.bat` and press Enter.
+- **Linux/macOS:** Run `./run-applio.sh` (or `./run-applio.sh run`).
+
+The same launcher also offers **Tensorboard** (and **Update** on Windows).
+Docker and Make files live in `docker/` (`docker compose -f docker/docker-compose.yaml up`).
 
 This launches the Gradio interface in your default browser.
 
@@ -82,17 +80,10 @@ the GitHub release assets into their existing folder.
 
 To monitor training or visualize data:
 
-- **Windows:** Run `run-tensorboard.bat`.
-- **Linux/macOS:** Run `run-tensorboard.sh`.
+- **Windows:** Run `run-applio.bat` and choose **Tensorboard**.
+- **Linux/macOS:** Run `./run-applio.sh tensorboard`.
 
 For more detailed instructions, visit the [documentation](https://docs.applio.org).
-
-## References
-
-Applio is made possible thanks to these projects and their references:
-
-- [gradio-screen-recorder](https://huggingface.co/spaces/gstaff/gradio-screen-recorder) by gstaff
-- [rvc-cli](https://github.com/blaisewf/rvc-cli) by blaisewf
 
 ### Contributors
 

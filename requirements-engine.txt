@@ -10,6 +10,7 @@ scipy==1.18.0; python_version >= "3.12"
 soundfile==0.14.0
 stftpitchshift==2.0
 soxr==1.1.0
+hsvc[train,faiss,tts] @ https://github.com/IAHispano/HSVC/archive/21e79efba72fa1ca3ca3b99caa80f20bf3c5c652.tar.gz
 
 torch==2.11.0
 torchaudio==2.11.0

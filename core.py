@@ -2,6 +2,8 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 if sys.platform == "darwin":
     os.environ.setdefault("OMP_NUM_THREADS", "1")
@@ -50,7 +52,7 @@ current_script_directory = os.path.dirname(os.path.realpath(__file__))
 if current_script_directory not in sys.path:
     sys.path.append(current_script_directory)
 
-from rvc.lib.user_config import get_logs_dir
+from backend.lib.user_config import get_logs_dir
 
 logs_path = get_logs_dir()
 python = sys.executable
@@ -70,7 +72,7 @@ def run_quiet(command, **kwargs):
 @lru_cache(maxsize=1)
 def load_voices_data():
     tts_path = os.path.join(
-        current_script_directory, "rvc", "lib", "tools", "tts_voices.json"
+        current_script_directory, "backend", "lib", "tools", "tts_voices.json"
     )
     if os.path.exists(tts_path):
         try:
@@ -88,7 +90,7 @@ locales = list({voice["ShortName"] for voice in voices_data}) or ["en-US-AnaNeur
 @lru_cache(maxsize=None)
 def import_voice_converter():
     try:
-        from rvc.infer.infer import VoiceConverter
+        from backend.infer.infer import VoiceConverter
 
         return VoiceConverter()
     except ImportError as e:
@@ -99,13 +101,13 @@ def import_voice_converter():
 
 @lru_cache(maxsize=1)
 def get_config():
-    from rvc.configs.config import Config
+    from backend.configs.config import Config
 
     return Config()
 
 
 def pretrained_selector(vocoder: str, sample_rate: int):
-    from rvc.lib.tools.prerequisites_download import ensure_pretrained
+    from backend.lib.tools.prerequisites_download import ensure_pretrained
 
     return ensure_pretrained(vocoder, sample_rate)
 
@@ -133,6 +135,8 @@ def _base_infer_kwargs(
     onnx_precision="auto",
     cleanup_mode="off",
     cleanup_strength=12,
+    cleanup_stage="input",
+    noise_gate_db=-100.0,
 ):
     return {
         "model_path": pth_path,
@@ -157,6 +161,8 @@ def _base_infer_kwargs(
         "onnx_precision": onnx_precision,
         "cleanup_mode": cleanup_mode,
         "cleanup_strength": cleanup_strength,
+        "cleanup_stage": cleanup_stage,
+        "noise_gate_db": noise_gate_db,
     }
 
 
@@ -185,6 +191,8 @@ def run_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "input",
+    noise_gate_db: float = -100.0,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -209,6 +217,8 @@ def run_infer_script(
         onnx_precision=onnx_precision,
         cleanup_mode=cleanup_mode,
         cleanup_strength=cleanup_strength,
+        cleanup_stage=cleanup_stage,
+        noise_gate_db=noise_gate_db,
     )
     kwargs["audio_input_path"] = input_path
     kwargs["audio_output_path"] = output_path
@@ -244,6 +254,8 @@ def run_batch_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "input",
+    noise_gate_db: float = -100.0,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -268,6 +280,8 @@ def run_batch_infer_script(
         onnx_precision=onnx_precision,
         cleanup_mode=cleanup_mode,
         cleanup_strength=cleanup_strength,
+        cleanup_stage=cleanup_stage,
+        noise_gate_db=noise_gate_db,
     )
     kwargs["audio_input_paths"] = input_folder
     kwargs["audio_output_path"] = output_folder
@@ -303,24 +317,94 @@ def run_tts_script(
     formant_timbre: float = 1.0,
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    cleanup_stage: str = "output",
+    noise_gate_db: float = -100.0,
+    tts_mode: str = "auto",
+    hstts_model: str = None,
+    hstts_language: str = "en",
+    hstts_speaker: str = None,
+    hstts_decoder: str = None,
+    hstts_voice_source: str = "default",
 ):
-    tts_script_path = os.path.join(
-        current_script_directory, "rvc", "lib", "tools", "tts.py"
-    )
+    if tts_mode not in ("auto", "hsvc-native", "edge-hsvc", "edge-rvc"):
+        raise ValueError(f"Unknown text-to-speech route: {tts_mode}")
+    if not output_tts_path:
+        raise ValueError("Choose where to save the synthesized audio.")
 
-    if os.path.exists(output_tts_path) and os.path.abspath(output_tts_path).startswith(
-        os.path.abspath(os.path.join(current_script_directory, "assets"))
+    if tts_mode == "hsvc-native":
+        from backend.architectures.hsvc import require_hsvc
+        from backend.architectures.hsvc.tts import resolve_hstts_model
+
+        if hstts_voice_source == "custom":
+            if not pth_path or not Path(pth_path).expanduser().is_file():
+                raise ValueError("Choose your fine-tuned HSVC checkpoint under Voice Model.")
+            hstts_decoder = str(Path(pth_path).expanduser())
+        if Path(output_tts_path).suffix.lower() != ".wav":
+            raise ValueError("Native HSVC text-to-speech exports a .wav file.")
+        text = (
+            Path(tts_file).expanduser().read_text(encoding="utf-8-sig")
+            if tts_file
+            else (tts_text or "")
+        )
+        if not text.strip():
+            raise ValueError("Enter text or choose a UTF-8 text file.")
+        require_hsvc()
+        checkpoint = resolve_hstts_model(hstts_model)
+        output = Path(output_tts_path).expanduser().resolve()
+        output.parent.mkdir(parents=True, exist_ok=True)
+        cmd = [
+            python,
+            "-m",
+            "hsvc.cli",
+            "tts",
+            "--tts-model",
+            str(checkpoint),
+            "--lang",
+            hstts_language or "en",
+            "--steps",
+            "6",
+            "--pitch",
+            str(pitch),
+            "--length-scale",
+            str(2 ** (-tts_rate / 100)),
+            f"--text={text}",
+        ]
+        if hstts_speaker and hstts_speaker.strip():
+            cmd.extend(["--speaker", hstts_speaker.strip()])
+        if hstts_decoder and hstts_decoder.strip():
+            cmd.extend(["--hsvc-model", hstts_decoder.strip()])
+        with TemporaryDirectory(dir=output.parent) as temp_dir:
+            staged = Path(temp_dir) / "speech.wav"
+            result = run_quiet(
+                [*cmd, "--output", str(staged)], capture_output=True, text=True
+            )
+            if result.returncode or not staged.is_file():
+                raise RuntimeError(result.stderr.strip() or "Native HSVC text-to-speech failed.")
+            staged.replace(output)
+        return "Text synthesized with native HSVC.", str(output)
+
+    expected_architecture = {"edge-hsvc": "HSVC", "edge-rvc": "RVC"}.get(tts_mode)
+    if expected_architecture and (
+        not pth_path or not os.path.isfile(pth_path) or not output_rvc_path
     ):
-        try:
-            os.remove(output_tts_path)
-        except Exception:
-            pass
+        raise ValueError(f"Choose a {expected_architecture} voice checkpoint and an output path for the conversion.")
+    convert = bool(output_rvc_path and pth_path and os.path.isfile(pth_path))
+    if convert:
+        output_rvc_path = os.path.splitext(output_rvc_path)[0] + ".wav"
+        converted_path = os.path.splitext(output_rvc_path)[0] + "." + export_format.lower()
+        if Path(output_tts_path).resolve() in (
+            Path(output_rvc_path).resolve(), Path(converted_path).resolve()
+        ):
+            raise ValueError("Use different paths for the source speech and converted audio.")
+
+    tts_script_path = os.path.join(
+        current_script_directory, "backend", "lib", "tools", "tts.py"
+    )
 
     cmd = [
         python,
         tts_script_path,
-        "--tts-text",
-        tts_text or "",
+        f"--tts-text={tts_text or ''}",
         "--tts-voice",
         tts_voice or "en-US-AnaNeural",
         "--tts-rate",
@@ -341,9 +425,10 @@ def run_tts_script(
             )
         raise RuntimeError(err_msg or f"TTS failed with code {result.returncode}")
 
-    if output_rvc_path and pth_path and os.path.exists(pth_path):
+    if convert:
+        Path(output_rvc_path).resolve().parent.mkdir(parents=True, exist_ok=True)
         infer_pipeline = import_voice_converter()
-        infer_pipeline.convert_audio(
+        output = infer_pipeline.convert_audio(
             pitch=pitch,
             index_rate=index_rate,
             volume_envelope=volume_envelope,
@@ -352,7 +437,8 @@ def run_tts_script(
             audio_input_path=output_tts_path,
             audio_output_path=output_rvc_path,
             model_path=pth_path,
-            index_path=index_path,
+            index_path=index_path or "",
+            expected_architecture=expected_architecture,
             f0_autotune=f0_autotune,
             f0_autotune_strength=f0_autotune_strength,
             proposed_pitch=proposed_pitch,
@@ -368,15 +454,124 @@ def run_tts_script(
             embedder_model_custom=embedder_model_custom,
             sid=sid,
         )
-        return f"Text synthesized and converted successfully.", output_rvc_path.replace(
-            ".wav", f".{export_format.lower()}"
-        )
+        if not output or not os.path.isfile(output):
+            raise RuntimeError(f"Voice conversion could not export {export_format} audio.")
+        return "Text synthesized and converted successfully.", output
 
     if cleanup_mode != "off":
-        from rvc.lib.tools.audio_cleanup import cleanup_file
+        from backend.lib.tools.audio_cleanup import cleanup_file
 
         cleanup_file(output_tts_path, cleanup_mode, cleanup_strength)
     return f"Text synthesized successfully.", output_tts_path
+
+
+def run_hsvc_prepare_script(
+    model_name: str,
+    dataset_path: str,
+    sample_rate: int,
+    cpu_cores: int,
+    gpu: str = "0",
+    cut_preprocess: str = "Automatic",
+    process_effects: bool = False,
+    chunk_len: float = 6.0,
+    overlap_len: float = 0.3,
+    normalization_mode: str = "active_rms",
+    embedder_model: str = "contentvec",
+    embedder_model_custom: str = None,
+    f0_method: str = "rmvpe",
+    filter_bad_slices: bool = True,
+    batch_size: int = 8,
+):
+    from backend.architectures.hsvc import require_hsvc
+
+    require_hsvc()
+    exp_dir = os.path.join(logs_path, model_name)
+
+    embedder_subdirs = {
+        "contentvec": "contentvec",
+        "spin": "spin",
+        "spin-v2": "spin-v2",
+        "chinese-hubert-base": "chinese_hubert_base",
+        "japanese-hubert-base": "japanese_hubert_base",
+        "korean-hubert-base": "korean_hubert_base",
+    }
+    chosen_label = (
+        embedder_model_custom
+        if embedder_model == "custom" and embedder_model_custom
+        else embedder_model
+    )
+    resolved_embedder = embedder_model
+    if embedder_model == "custom" and embedder_model_custom and os.path.isdir(embedder_model_custom):
+        resolved_embedder = embedder_model_custom
+    else:
+        sub = embedder_subdirs.get(str(embedder_model).lower())
+        if sub:
+            local_emb = os.path.join(current_script_directory, "models", "embedders", sub)
+            if os.path.isfile(os.path.join(local_emb, "pytorch_model.bin")):
+                resolved_embedder = local_emb
+
+    local_rmvpe = os.path.join(current_script_directory, "models", "predictors", "rmvpe.pt")
+    local_swift = os.path.join(current_script_directory, "models", "predictors", "swift.onnx")
+    norm_arg = str(normalization_mode or "active_rms").strip().lower()
+    if norm_arg not in ("active_rms", "pre", "post", "none"):
+        norm_arg = "active_rms"
+
+    f0_arg = str(f0_method or "rmvpe").strip().lower()
+    if f0_arg not in ("rmvpe", "rmvpe_high", "swiftf0", "hybrid"):
+        f0_arg = "rmvpe"
+
+    command = [
+        python,
+        "-m",
+        "hsvc.cli",
+        "prepare",
+        "--dataset-dir", str(dataset_path),
+        "--exp-dir", str(exp_dir),
+        "--sample-rate", str(int(sample_rate)),
+        "--cut-mode", str(cut_preprocess),
+        "--normalization", norm_arg,
+        "--chunk-len", str(float(chunk_len)),
+        "--overlap-len", str(float(overlap_len)),
+        "--embedder", str(resolved_embedder),
+        "--embedder-label", str(chosen_label),
+        "--f0-method", f0_arg,
+        "--gpu", str(gpu),
+        "--workers", str(max(1, min(int(cpu_cores), 8))),
+        "--batch-size", str(max(1, int(batch_size))),
+        "--overwrite",
+    ]
+    if process_effects:
+        command.append("--highpass")
+    if filter_bad_slices:
+        command.append("--filter-bad-slices")
+    if os.path.isfile(local_rmvpe):
+        command.extend(["--rmvpe-path", local_rmvpe])
+    if os.path.isfile(local_swift):
+        command.extend(["--swift-path", local_swift])
+
+    result = run_quiet(command)
+    if result.returncode != 0:
+        return f"Preparation failed for HSVC model {model_name}. Please check the console logs for more details."
+
+    qa_path = os.path.join(exp_dir, "hsvc_prepared", "dataset_qa.json")
+    if os.path.isfile(qa_path):
+        try:
+            with open(qa_path, "r", encoding="utf-8") as f:
+                qa = json.load(f)
+            lines = [
+                f"Model {model_name} prepared (HSVC single-pass, f0={qa.get('f0_method', f0_arg)}): "
+                f"{qa.get('num_slices', 0)} slices ({qa.get('total_duration_hms', '00:00:00')}, "
+                f"median {qa.get('median_slice_sec', 0):.1f}s, "
+                f"BW {qa.get('median_effective_bw_hz', 0)/1000.0:.1f} kHz, "
+                f"SNR {qa.get('median_snr_db', 0):.1f} dB, "
+                f"Q={qa.get('median_quality_score', 1.0):.2f}). Ready to train!"
+            ]
+            for warn in qa.get("warnings", []):
+                lines.append(f"Warning: {warn}")
+            return "\n".join(lines)
+        except Exception:
+            pass
+    return f"Model {model_name} prepared (HSVC single-pass) successfully."
 
 
 def run_preprocess_script(
@@ -391,7 +586,7 @@ def run_preprocess_script(
     normalization_mode: str = "none",
 ):
     preprocess_script_path = os.path.join(
-        current_script_directory, "rvc", "train", "preprocess", "preprocess.py"
+        current_script_directory, "backend", "train", "preprocess", "preprocess.py"
     )
     command = [
         python,
@@ -429,7 +624,7 @@ def run_extract_script(
 ):
     model_path = os.path.join(logs_path, model_name)
     extract = os.path.join(
-        current_script_directory, "rvc", "train", "extract", "extract.py"
+        current_script_directory, "backend", "train", "extract", "extract.py"
     )
 
     command_1 = [
@@ -513,7 +708,89 @@ def run_train_script(
     vocoder: str = "HiFi-GAN",
     checkpointing: bool = False,
     shutdown_check: bool = False,
+    architecture: str = "RVC",
 ):
+    if str(architecture).upper() == "HSVC" or str(vocoder).upper() == "HSVC":
+        from backend.architectures.hsvc import require_hsvc
+
+        require_hsvc()
+        sr_int = int(sample_rate)
+        if sr_int < 16000 or sr_int > 48000:
+            raise ValueError(
+                f"HSVC supports sample rates in 16000–48000 Hz (got {sample_rate} Hz)."
+            )
+        if pretrained:
+            if custom_pretrained:
+                pg = (g_pretrained_path or "").strip()
+                pd = (d_pretrained_path or "").strip()
+                if not pg:
+                    print(
+                        "[HSVC] Empty pretrained generator path -> training a new HSVC pretrained from scratch.",
+                        flush=True,
+                    )
+                    pg, pd = "", ""
+                else:
+                    if not (os.path.isfile(pg) and os.path.getsize(pg) > 0):
+                        raise ValueError(
+                            "Custom pretrained HSVC generator file must exist and be non-empty."
+                        )
+                    if pd and not (os.path.isfile(pd) and os.path.getsize(pd) > 0):
+                        raise ValueError(
+                            "Custom pretrained HSVC discriminator file must exist and be non-empty."
+                        )
+            else:
+                pg, pd = pretrained_selector("HSVC", sr_int)
+        else:
+            pg, pd = "", ""
+
+        exp_dir = os.path.join(logs_path, model_name)
+        command = [
+            python,
+            "-m",
+            "hsvc.cli",
+            "train",
+            "--exp-dir", exp_dir,
+            "--model-name", str(model_name),
+            "--sample-rate", str(sr_int),
+            "--epochs", str(total_epoch),
+            "--save-every-epoch", str(save_every_epoch),
+            "--batch-size", str(batch_size),
+            "--base-package", str(pg),
+            "--base-discriminator", str(pd),
+            "--gpu", str(gpu),
+        ]
+        if save_only_latest:
+            command.append("--save-only-latest")
+        if save_every_weights:
+            command.append("--save-every-weights")
+        if cleanup:
+            command.append("--cleanup")
+        if cache_data_in_gpu:
+            command.append("--cache-data-in-gpu")
+
+        result = run_quiet(command)
+        if result.returncode != 0:
+            return f"HSVC training failed for model {model_name}. Please check the console logs for more details."
+        run_index_script(model_name, index_algorithm)
+        if shutdown_check:
+            os_name, shutdown_datetime = shutdown_after_training()
+            append_data_shutdown_log(
+                model_name=model_name,
+                total_epoch=total_epoch,
+                batch_size=batch_size,
+                sample_rate=sample_rate,
+                gpu=gpu,
+                shutdown_time=shutdown_datetime,
+                os_name=os_name,
+            )
+            return f"HSVC model {model_name} trained successfully. Shutdown scheduled at {shutdown_datetime}"
+        return f"HSVC model {model_name} trained successfully."
+
+    if int(sample_rate) == 44100:
+        raise click.BadParameter(
+            "44.1 kHz training is only supported by HSVC.", param_hint="--sample-rate"
+        )
+
     if pretrained:
         if not custom_pretrained:
             pg, pd = pretrained_selector(str(vocoder), int(sample_rate))
@@ -534,7 +811,7 @@ def run_train_script(
         pg, pd = "", ""
 
     train_script_path = os.path.join(
-        current_script_directory, "rvc", "train", "train.py"
+        current_script_directory, "backend", "architectures", "rvc", "train.py"
     )
     command = [
         python,
@@ -586,7 +863,7 @@ def run_train_script(
 
 def run_index_script(model_name: str, index_algorithm: str):
     index_script_path = os.path.join(
-        current_script_directory, "rvc", "train", "process", "extract_index.py"
+        current_script_directory, "backend", "train", "process", "extract_index.py"
     )
     command = [
         python,
@@ -604,7 +881,7 @@ def run_model_information_script(pth_path: str):
     if not os.path.exists(pth_path):
         raise FileNotFoundError(f"Model file not found: '{pth_path}'")
     try:
-        from rvc.train.process.model_information import model_information as model_info
+        from backend.train.process.model_information import model_information as model_info
 
         info = model_info(pth_path)
         print(info)
@@ -623,7 +900,7 @@ def run_model_onnx_export_script(
     if not output_path:
         output_path = pth_path.replace(".pth", ".onnx")
     try:
-        from rvc.lib.tools.onnx_export import onnx_exporter
+        from backend.lib.tools.onnx_export import onnx_exporter
 
         info = onnx_exporter(pth_path, output_path, is_half=is_half, device=device)
         print(info)
@@ -637,21 +914,21 @@ def run_model_onnx_export_script(
 def run_model_blender_script(
     model_name: str, pth_path_1: str, pth_path_2: str, ratio: float
 ):
-    from rvc.train.process.model_blender import model_blender as blender
+    from backend.train.process.model_blender import model_blender as blender
 
     message, model_blended = blender(model_name, pth_path_1, pth_path_2, ratio)
     return message, model_blended
 
 
 def run_tensorboard_script():
-    from rvc.lib.tools.launch_tensorboard import launch_tensorboard_pipeline
+    from backend.lib.tools.launch_tensorboard import launch_tensorboard_pipeline
 
     launch_tensorboard_pipeline()
 
 
 def run_download_script(model_link: str):
     try:
-        from rvc.lib.tools.model_download import model_download_pipeline
+        from backend.lib.tools.model_download import model_download_pipeline
 
         result = model_download_pipeline(model_link)
         if result == "Error" or result is None:
@@ -667,7 +944,7 @@ def run_prerequisites_script(
     pretraineds_hifigan: bool = True, models: bool = True, exe: bool = True
 ):
     try:
-        from rvc.lib.tools.prerequisites_download import prequisites_download_pipeline
+        from backend.lib.tools.prerequisites_download import prequisites_download_pipeline
 
         prequisites_download_pipeline(pretraineds_hifigan, models, exe)
         return "Prerequisites downloaded and installed successfully."
@@ -683,7 +960,7 @@ def run_audio_analyzer_script(
     if not os.path.exists(input_path):
         raise FileNotFoundError(f"Audio file not found: '{input_path}'")
     try:
-        from rvc.lib.tools.analyzer import analyze_audio
+        from backend.lib.tools.analyzer import analyze_audio
 
         audio_info, plot_path = analyze_audio(input_path, save_plot_path)
         print(
@@ -728,6 +1005,18 @@ def _infer_opts(func):
             type=click.FloatRange(1, 30),
             default=12,
             help="Noise reduction limit in dB.",
+        ),
+        click.option(
+            "--cleanup-stage",
+            type=click.Choice(["input", "output", "both"]),
+            default="input",
+            help="Apply cleanup to input (prevents metallic noise), output (removes dataset noise), or both.",
+        ),
+        click.option(
+            "--noise-gate-db",
+            type=click.FloatRange(-100, -20),
+            default=-100.0,
+            help="Smooth background noise gate threshold in dB (-100 disables). Safe for speech and singing.",
         ),
         click.option(
             "--pitch",
@@ -906,11 +1195,24 @@ def batch_infer(**kwargs):
 
 
 @cli.command()
-@click.option("--tts-file", required=True, help="File with text to be synthesized.")
-@click.option("--tts-text", required=True, help="Text to be synthesized.")
+@click.option(
+    "--tts-mode",
+    type=click.Choice(["auto", "hsvc-native", "edge-hsvc", "edge-rvc"]),
+    default="auto",
+    help="Native HSVC synthesis or Edge TTS followed by voice conversion.",
+)
+@click.option(
+    "--hstts-model",
+    help="Native HSTTS checkpoint or official preview ZIP. Downloads the official base by default.",
+)
+@click.option("--hstts-language", default="en", help="Language for native HSVC synthesis.")
+@click.option("--hstts-speaker", help="Native HSVC speaker name or ID.")
+@click.option("--hstts-decoder", help="Optional compatible HSVC voice checkpoint or variant.")
+@click.option("--tts-file", default="", help="File with text to be synthesized.")
+@click.option("--tts-text", default="", help="Text to be synthesized.")
 @click.option(
     "--tts-voice",
-    required=True,
+    default="en-US-AnaNeural",
     type=click.Choice(locales, case_sensitive=False),
     help="Voice to use for TTS synthesis.",
 )
@@ -924,19 +1226,22 @@ def batch_infer(**kwargs):
     "--output-tts-path", required=True, help="Path to save the synthesized TTS audio."
 )
 @click.option(
-    "--output-rvc-path", required=True, help="Path to save the voice-converted audio."
+    "--output-rvc-path", help="Path to save the voice-converted audio."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the RVC model file (.pth)."
+    "--pth-path", help="Path to the HSVC or RVC voice checkpoint."
 )
 @click.option(
-    "--index-path", required=True, help="Full path to the index file (.index)."
+    "--index-path", default="", help="Full path to the index file (.index)."
 )
 @_infer_opts
 def tts(**kwargs):
     """Synthesise speech with TTS and apply voice conversion."""
-    result = run_tts_script(**kwargs)
-    click.echo(result[0])
+    try:
+        message, output = run_tts_script(**kwargs)
+    except (ValueError, RuntimeError, FileNotFoundError) as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(f"{message} {output}")
 
 
 @cli.command()
@@ -945,7 +1250,7 @@ def tts(**kwargs):
 @click.option(
     "--sample-rate",
     required=True,
-    type=click.Choice(["32000", "40000", "48000"]),
+    type=click.Choice(["32000", "40000", "44100", "48000"]),
     help="Target sampling rate.",
 )
 @click.option(
@@ -1000,6 +1305,88 @@ def preprocess(**kwargs):
         chunk_len=kwargs["chunk_len"],
         overlap_len=kwargs["overlap_len"],
         normalization_mode=kwargs["normalization_mode"],
+    )
+    click.echo(result)
+
+
+@cli.command("hsvc-prepare")
+@click.option("--model-name", required=True, help="Name of the HSVC model.")
+@click.option("--dataset-path", required=True, help="Path to the dataset folder.")
+@click.option(
+    "--sample-rate",
+    type=click.Choice(["32000", "40000", "44100", "48000"]),
+    default="48000",
+    help="Target sampling rate.",
+)
+@click.option(
+    "--cpu-cores", type=click.IntRange(1, 64), default=4, help="Number of CPU worker threads."
+)
+@click.option("--gpu", type=str, default="0", help="GPU device to use (e.g. '0' or '-').")
+@click.option(
+    "--cut-preprocess",
+    type=click.Choice(["Skip", "Simple", "Automatic"]),
+    default="Automatic",
+    help="HSVC slicing mode (Automatic uses pause-aware phrase slicing).",
+)
+@click.option(
+    "--process-effects",
+    type=bool,
+    default=False,
+    help="Apply 45 Hz zero-phase high-pass filter.",
+)
+@click.option("--chunk-len", type=float, default=6.0, help="Chunk length in seconds for Simple mode.")
+@click.option("--overlap-len", type=float, default=0.3, help="Overlap length in seconds for Simple mode.")
+@click.option(
+    "--normalization-mode",
+    type=click.Choice(["active_rms", "pre", "post", "none"]),
+    default="active_rms",
+    help="Loudness calibration mode (active_rms preserves HSVC silence/energy dynamics).",
+)
+@click.option(
+    "--embedder-model",
+    type=click.Choice(
+        [
+            "contentvec",
+            "spin",
+            "spin-v2",
+            "chinese-hubert-base",
+            "japanese-hubert-base",
+            "korean-hubert-base",
+            "custom",
+        ]
+    ),
+    default="contentvec",
+    help="Content embedder model.",
+)
+@click.option("--embedder-model-custom", type=str, default=None, help="Path to custom embedder folder.")
+@click.option(
+    "--f0-method",
+    type=click.Choice(["rmvpe", "rmvpe_high", "swiftf0", "hybrid"]),
+    default="rmvpe",
+    help="Pitch/voicing extractor (rmvpe_high extends soprano tracking to 2 kHz; hybrid suppresses reverb/chord false voicing).",
+)
+@click.option(
+    "--filter-bad-slices/--no-filter-bad-slices",
+    default=True,
+    help="Quarantine heavily clipped or pure-noise slices during preparation.",
+)
+def hsvc_prepare(**kwargs):
+    """Unified HSVC single-pass dataset preparation (slice + calibrate + QA + batched feature extraction)."""
+    result = run_hsvc_prepare_script(
+        model_name=kwargs["model_name"],
+        dataset_path=kwargs["dataset_path"],
+        sample_rate=int(kwargs["sample_rate"]),
+        cpu_cores=kwargs["cpu_cores"],
+        gpu=kwargs["gpu"],
+        cut_preprocess=kwargs["cut_preprocess"],
+        process_effects=kwargs["process_effects"],
+        chunk_len=float(kwargs["chunk_len"]),
+        overlap_len=float(kwargs["overlap_len"]),
+        normalization_mode=kwargs["normalization_mode"],
+        embedder_model=kwargs["embedder_model"],
+        embedder_model_custom=kwargs["embedder_model_custom"],
+        f0_method=kwargs["f0_method"],
+        filter_bad_slices=kwargs["filter_bad_slices"],
     )
     click.echo(result)
 
@@ -1070,10 +1457,16 @@ def extract(**kwargs):
 @cli.command()
 @click.option("--model-name", required=True, help="Name of the model to train.")
 @click.option(
+    "--architecture",
+    type=click.Choice(["RVC", "HSVC"], case_sensitive=False),
+    default="RVC",
+    help="Model architecture to train (RVC or HSVC).",
+)
+@click.option(
     "--vocoder",
-    type=click.Choice(["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN"]),
+    type=click.Choice(["HiFi-GAN", "MRF HiFi-GAN", "RefineGAN", "HSVC"]),
     default="HiFi-GAN",
-    help="Vocoder to use.",
+    help="Vocoder to use (automatically set to HSVC when --architecture HSVC).",
 )
 @click.option(
     "--checkpointing",
@@ -1108,8 +1501,8 @@ def extract(**kwargs):
 @click.option(
     "--sample-rate",
     required=True,
-    type=click.Choice(["32000", "40000", "48000"]),
-    help="Training sampling rate.",
+    type=click.Choice(["32000", "40000", "44100", "48000"]),
+    help="Training sampling rate. 44.1 kHz is HSVC-only.",
 )
 @click.option(
     "--batch-size", type=click.IntRange(1, 50), default=8, help="Training batch size."
@@ -1151,7 +1544,9 @@ def extract(**kwargs):
     help="Index file generation algorithm.",
 )
 def train(**kwargs):
-    """Train an RVC model."""
+    """Train an RVC or HSVC model."""
+    arch = kwargs["architecture"].upper()
+    voc = "HSVC" if arch == "HSVC" else kwargs["vocoder"]
     result = run_train_script(
         model_name=kwargs["model_name"],
         save_every_epoch=kwargs["save_every_epoch"],
@@ -1168,8 +1563,9 @@ def train(**kwargs):
         custom_pretrained=kwargs["custom_pretrained"],
         g_pretrained_path=kwargs.get("g_pretrained_path"),
         d_pretrained_path=kwargs.get("d_pretrained_path"),
-        vocoder=kwargs["vocoder"],
+        vocoder=voc,
         checkpointing=kwargs["checkpointing"],
+        architecture=arch,
     )
     click.echo(result)
 
