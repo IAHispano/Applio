@@ -10,7 +10,7 @@ printf "\033]0;Installer\007"
 clear
 
 # Delete Windows bat files (.bat)
-find . -path ./.venv -prune -o -type f -iname "*.bat" -print -delete >/dev/null
+find . -path ./.venv -prune -o -type f -iname "*.bat" -exec rm -f {} +
 
 # Function to log messages with timestamps
 log_message() {
