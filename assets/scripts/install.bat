@@ -1,6 +1,7 @@
 @echo off
 setlocal enabledelayedexpansion
 title Applio Installer
+cd /d "%~dp0..\.."
 
 echo Welcome to the Applio Installer!
 echo.
@@ -51,7 +52,9 @@ exit /b 0
 
 :cleanup
 echo Cleaning up unnecessary files...
-for %%F in (Makefile Dockerfile docker-compose.yaml *.sh) do if exist "%%F" del "%%F"
+if exist "docker" rmdir /s /q "docker"
+if exist "run-applio.sh" del "run-applio.sh"
+if exist "assets\scripts\install.sh" del "assets\scripts\install.sh"
 echo Cleanup complete.
 echo.
 exit /b 0

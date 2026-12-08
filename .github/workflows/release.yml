@@ -131,7 +131,7 @@ jobs:
             Please review these essential instructions to ensure a smooth installation:
             - **File Location**: Place the Applio files in a dedicated folder on your C drive.
             - **Access Control**: Avoid placing Applio in folders that require elevated privileges.
-            - **Administrator Rights**: Do not run the \`run-install.bat\` script with administrator privileges.
+            - **Administrator Rights**: Do not run the \`run-applio.bat\` installer with administrator privileges.
             - **Path Requirements**: Ensure the installation path is free of spaces or special characters.
             - **Security Settings**: Temporarily disable your antivirus and firewall to prevent any issues with missing dependencies during installation.
             ### Installation Steps

@@ -61,15 +61,18 @@ By using the official version of Applio, you accept full responsibility for comp
 
 Run the installation script based on your operating system:
 
-- **Windows:** Double-click `run-install.bat`.
-- **Linux/macOS:** Execute `run-install.sh`.
+- **Windows:** Double-click `run-applio.bat` and choose **Install**.
+- **Linux/macOS:** Run `./run-applio.sh install`.
 
 ### 2. Running Applio
 
 Start Applio using:
 
-- **Windows:** Double-click `run-applio.bat`.
-- **Linux/macOS:** Run `run-applio.sh`.
+- **Windows:** Double-click `run-applio.bat` and press Enter.
+- **Linux/macOS:** Run `./run-applio.sh` (or `./run-applio.sh run`).
+
+The same launcher also offers **Tensorboard** (and **Update** on Windows).
+Docker and Make files live in `docker/` (`docker compose -f docker/docker-compose.yaml up`).
 
 This launches the Gradio interface in your default browser.
 
@@ -82,8 +85,8 @@ the GitHub release assets into their existing folder.
 
 To monitor training or visualize data:
 
-- **Windows:** Run `run-tensorboard.bat`.
-- **Linux/macOS:** Run `run-tensorboard.sh`.
+- **Windows:** Run `run-applio.bat` and choose **Tensorboard**.
+- **Linux/macOS:** Run `./run-applio.sh tensorboard`.
 
 For more detailed instructions, visit the [documentation](https://docs.applio.org).
 

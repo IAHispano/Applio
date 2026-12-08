@@ -1,5 +1,6 @@
 #!/bin/bash
 set -e # Exit immediately if a command exits with a non-zero status
+cd "$(dirname "$0")/../.." # Run from the Applio root
 
 GREEN='\033[0;32m'
 RED='\033[0;31m'
@@ -9,7 +10,7 @@ printf "\033]0;Installer\007"
 clear
 
 # Delete Windows bat files (.bat)
-find . -type f -iname "*.bat" -delete
+find . -path ./.venv -prune -o -type f -iname "*.bat" -print -delete >/dev/null
 
 # Function to log messages with timestamps
 log_message() {
@@ -111,7 +112,7 @@ prepare_install() {
             create_venv
         else
             chmod +x run-applio.sh
-            ./run-applio.sh && exit 0
+            exec ./run-applio.sh run
         fi
     else
         create_venv

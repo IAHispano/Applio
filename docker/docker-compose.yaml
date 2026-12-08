@@ -3,8 +3,8 @@ version: '1'
 services:
   applio:
     build:
-      context: ./
-      dockerfile: Dockerfile
+      context: ..
+      dockerfile: docker/Dockerfile
     ports:
       - "6969"
     deploy:
