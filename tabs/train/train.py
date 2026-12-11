@@ -16,6 +16,7 @@ from core import (
     run_train_script,
 )
 from rvc.configs.config import get_gpu_info, get_number_of_gpus, max_vram_gpu
+from rvc.lib.user_config import data_path, get_logs_dir, ui_path
 from rvc.lib.utils import format_title
 from tabs.settings.sections.restart import stop_train
 
@@ -83,12 +84,12 @@ def refresh_custom_pretraineds():
 
 
 # Dataset Creator
-datasets_path = os.path.join(now_dir, "assets", "datasets")
+datasets_path = data_path("assets", "datasets")
 
 if not os.path.exists(datasets_path):
     os.makedirs(datasets_path)
 
-datasets_path_relative = os.path.relpath(datasets_path, now_dir)
+datasets_path_relative = ui_path(datasets_path, now_dir)
 
 
 def get_datasets_list():
@@ -104,7 +105,8 @@ def refresh_datasets():
 
 
 # Model Names
-models_path = os.path.join(now_dir, "logs")
+models_path = get_logs_dir()
+os.makedirs(models_path, exist_ok=True)
 
 
 def get_models_list():
@@ -203,7 +205,7 @@ def save_drop_dataset_audio(dropbox, dataset_name):
         else:
             dataset_name = format_title(dataset_name)
             audio_file = format_title(os.path.basename(dropbox))
-            dataset_path = os.path.join(now_dir, "assets", "datasets", dataset_name)
+            dataset_path = os.path.join(datasets_path, dataset_name)
             if not os.path.exists(dataset_path):
                 os.makedirs(dataset_path)
             destination_path = os.path.join(dataset_path, audio_file)
@@ -216,7 +218,7 @@ def save_drop_dataset_audio(dropbox, dataset_name):
                 )
             )
             dataset_path = os.path.dirname(destination_path)
-            relative_dataset_path = os.path.relpath(dataset_path, now_dir)
+            relative_dataset_path = ui_path(dataset_path, now_dir)
 
             return None, relative_dataset_path
 
@@ -259,7 +261,7 @@ def refresh_embedders_folders():
 # Export
 def get_pth_list():
     return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
+        ui_path(os.path.join(dirpath, filename), now_dir)
         for dirpath, _, filenames in os.walk(models_path)
         for filename in filenames
         if filename.endswith(".pth")
@@ -268,7 +270,7 @@ def get_pth_list():
 
 def get_index_list():
     return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
+        ui_path(os.path.join(dirpath, filename), now_dir)
         for dirpath, _, filenames in os.walk(models_path)
         for filename in filenames
         if filename.endswith(".index") and "trained" not in filename
