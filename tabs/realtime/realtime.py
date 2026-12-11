@@ -35,6 +35,7 @@ custom_embedder_root = os.path.join(
 )
 
 os.makedirs(custom_embedder_root, exist_ok=True)
+os.makedirs(data_path("assets", "audios"), exist_ok=True)
 
 custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
 model_root_relative = ui_path(model_root, now_dir)
