@@ -16,12 +16,21 @@ from core import (
     run_train_script,
 )
 from rvc.configs.config import get_gpu_info, get_number_of_gpus, max_vram_gpu
+from rvc.lib.user_config import get_train_dir, get_weights_dir
 from rvc.lib.utils import format_title
 from tabs.settings.sections.restart import stop_train
 
 i18n = I18nAuto()
 now_dir = os.getcwd()
 sys.path.append(now_dir)
+
+
+def _rel_or_abs(path):
+    try:
+        rel = os.path.relpath(path, now_dir)
+        return path if rel.startswith("..") else rel
+    except ValueError:
+        return path
 
 
 sup_audioext = {
@@ -42,24 +51,27 @@ sup_audioext = {
 
 # Custom Pretraineds
 pretraineds_custom_path = os.path.join(
-    now_dir, "rvc", "models", "pretraineds", "custom"
+    get_weights_dir(), "pretraineds", "custom"
 )
 
-pretraineds_custom_path_relative = os.path.relpath(pretraineds_custom_path, now_dir)
+pretraineds_custom_path_relative = _rel_or_abs(pretraineds_custom_path)
 
 custom_embedder_root = os.path.join(
-    now_dir, "rvc", "models", "embedders", "embedders_custom"
+    get_weights_dir(), "embedders", "embedders_custom"
 )
-custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
+custom_embedder_root_relative = _rel_or_abs(custom_embedder_root)
 
 os.makedirs(custom_embedder_root, exist_ok=True)
-os.makedirs(pretraineds_custom_path_relative, exist_ok=True)
+os.makedirs(pretraineds_custom_path, exist_ok=True)
 
 
 def get_pretrained_list(suffix):
+    custom_dir = _rel_or_abs(
+        os.path.join(get_weights_dir(), "pretraineds", "custom")
+    )
     return [
         os.path.join(dirpath, filename)
-        for dirpath, _, filenames in os.walk(pretraineds_custom_path_relative)
+        for dirpath, _, filenames in os.walk(custom_dir)
         for filename in filenames
         if filename.endswith(".pth") and suffix in filename
     ]
@@ -104,14 +116,17 @@ def refresh_datasets():
 
 
 # Model Names
-models_path = os.path.join(now_dir, "logs")
+models_path = get_train_dir()
 
 
 def get_models_list():
+    train_dir = get_train_dir()
+    if not os.path.isdir(train_dir):
+        return []
     return [
         os.path.basename(dirpath)
-        for dirpath in os.listdir(models_path)
-        if os.path.isdir(os.path.join(models_path, dirpath))
+        for dirpath in os.listdir(train_dir)
+        if os.path.isdir(os.path.join(train_dir, dirpath))
         and all(excluded not in dirpath for excluded in ["zips", "mute", "reference"])
     ]
 
@@ -154,9 +169,12 @@ def path_choices(paths):
 
 # Refresh Custom Embedders
 def get_embedder_custom_list():
+    embedder_dir = _rel_or_abs(
+        os.path.join(get_weights_dir(), "embedders", "embedders_custom")
+    )
     return [
         os.path.join(dirpath, dirname)
-        for dirpath, dirnames, _ in os.walk(custom_embedder_root_relative)
+        for dirpath, dirnames, _ in os.walk(embedder_dir)
         for dirname in dirnames
     ]
 
@@ -175,7 +193,9 @@ def save_drop_model(dropbox):
         )
     else:
         file_name = os.path.basename(dropbox)
-        pretrained_path = os.path.join(pretraineds_custom_path_relative, file_name)
+        custom_dir = os.path.join(get_weights_dir(), "pretraineds", "custom")
+        os.makedirs(custom_dir, exist_ok=True)
+        pretrained_path = os.path.join(_rel_or_abs(custom_dir), file_name)
         if os.path.exists(pretrained_path):
             os.remove(pretrained_path)
         shutil.copy(dropbox, pretrained_path)
@@ -226,11 +246,12 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
     if not folder_name:
         return "Folder name must not be empty."
 
+    embedder_dir = os.path.join(get_weights_dir(), "embedders", "embedders_custom")
     folder_name = os.path.basename(folder_name)
-    target_folder = os.path.join(custom_embedder_root, folder_name)
+    target_folder = os.path.join(embedder_dir, folder_name)
 
     normalized_target_folder = os.path.abspath(target_folder)
-    normalized_custom_embedder_root = os.path.abspath(custom_embedder_root)
+    normalized_custom_embedder_root = os.path.abspath(embedder_dir)
 
     if not normalized_target_folder.startswith(normalized_custom_embedder_root):
         return "Invalid folder name. Folder must be within the custom embedder root directory."
@@ -248,9 +269,12 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
 
 
 def refresh_embedders_folders():
+    embedder_dir = _rel_or_abs(
+        os.path.join(get_weights_dir(), "embedders", "embedders_custom")
+    )
     custom_embedders = [
         os.path.join(dirpath, dirname)
-        for dirpath, dirnames, _ in os.walk(custom_embedder_root_relative)
+        for dirpath, dirnames, _ in os.walk(embedder_dir)
         for dirname in dirnames
     ]
     return custom_embedders
@@ -259,8 +283,8 @@ def refresh_embedders_folders():
 # Export
 def get_pth_list():
     return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
-        for dirpath, _, filenames in os.walk(models_path)
+        _rel_or_abs(os.path.join(dirpath, filename))
+        for dirpath, _, filenames in os.walk(get_train_dir())
         for filename in filenames
         if filename.endswith(".pth")
     ]
@@ -268,8 +292,8 @@ def get_pth_list():
 
 def get_index_list():
     return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
-        for dirpath, _, filenames in os.walk(models_path)
+        _rel_or_abs(os.path.join(dirpath, filename))
+        for dirpath, _, filenames in os.walk(get_train_dir())
         for filename in filenames
         if filename.endswith(".index") and "trained" not in filename
     ]
@@ -313,7 +337,7 @@ def export_index(index_path):
 
 # Upload to Google Drive
 def upload_to_google_drive(pth_path, index_path, model_name):
-    if not os.path.exists(os.path.join(models_path, model_name)):
+    if not os.path.exists(os.path.join(get_train_dir(), model_name)):
         return gr.Info(i18n("Model folder not found."))
     if not pth_path or not os.path.exists(pth_path):
         return gr.Info(i18n(".pth not found."))

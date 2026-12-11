@@ -149,14 +149,19 @@ def run_worker():
 
                     vc.load_hubert("contentvec", None)
 
-                    # Look for the latest model in logs/ to preload so the first user conversion is instant
+                    # Look for the latest model in models/ (or unpublished checkpoint in training/)
+                    # to preload so the first user conversion is instant
                     preloaded_name = None
-                    from rvc.lib.user_config import get_logs_dir
+                    from rvc.lib.user_config import get_models_dir, get_train_dir
 
-                    logs_dir = get_logs_dir()
-                    if os.path.isdir(logs_dir):
-                        candidates = []
-                        for r, _, files in os.walk(logs_dir):
+                    candidates = []
+                    seen_dirs = set()
+                    for scan_dir in (get_models_dir(), get_train_dir()):
+                        real_scan = os.path.realpath(scan_dir)
+                        if real_scan in seen_dirs or not os.path.isdir(scan_dir):
+                            continue
+                        seen_dirs.add(real_scan)
+                        for r, _, files in os.walk(scan_dir):
                             for f in files:
                                 if f.lower().endswith(".pth") and not f.startswith(
                                     ("G_", "D_")
@@ -168,14 +173,14 @@ def run_worker():
                                         )
                                     except Exception:
                                         pass
-                        if candidates:
-                            candidates.sort(reverse=True)
-                            latest_model = candidates[0][1]
-                            try:
-                                vc.get_vc(latest_model, 0)
-                                preloaded_name = os.path.basename(latest_model)
-                            except Exception:
-                                pass
+                    if candidates:
+                        candidates.sort(reverse=True)
+                        latest_model = candidates[0][1]
+                        try:
+                            vc.get_vc(latest_model, 0)
+                            preloaded_name = os.path.basename(latest_model)
+                        except Exception:
+                            pass
 
                     msg = f"Worker warmed up (embedder: contentvec" + (
                         f", active model: {preloaded_name})" if preloaded_name else ")"

@@ -1,6 +1,6 @@
 import os
 import torch
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_models_dir
 from collections import OrderedDict
 
 
@@ -69,9 +69,12 @@ def model_blender(name, path1, path2, ratio):
         opt["info"] = message
         opt["vocoder"] = vocoder
 
-        torch.save(opt, os.path.join(get_logs_dir(), f"{name}.pth"))
+        output_dir = get_models_dir()
+        os.makedirs(output_dir, exist_ok=True)
+        output_path = os.path.join(output_dir, f"{name}.pth")
+        torch.save(opt, output_path)
         print(message)
-        return message, os.path.join(get_logs_dir(), f"{name}.pth")
+        return message, output_path
     except Exception as error:
         print(f"An error occurred blending the models: {error}")
         return error

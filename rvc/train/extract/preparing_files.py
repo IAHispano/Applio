@@ -2,7 +2,7 @@ import os
 import shutil
 from random import shuffle
 from rvc.configs.config import Config
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_logs_dir, get_train_dir
 import json
 
 config = Config()
@@ -42,19 +42,21 @@ def generate_filelist(model_path: str, sample_rate: int, include_mutes: int = 2)
         embedder_name = "contentvec"
 
     def find_mute_base(sub_dir: str) -> str:
-        candidates = [
-            os.path.join(get_logs_dir(), sub_dir),
+        candidates = [os.path.join(get_train_dir(), sub_dir)]
+        for env_key in ("APPLIO_CODE_ROOT", "APPLIO_ROOT"):
+            env_root = os.environ.get(env_key)
+            if env_root:
+                candidates.append(os.path.join(env_root, "logs", sub_dir))
+        candidates.append(os.path.join(get_logs_dir(), sub_dir))
+        candidates.append(
             os.path.join(
                 os.path.abspath(
                     os.path.join(os.path.dirname(__file__), "..", "..", "..")
                 ),
                 "logs",
                 sub_dir,
-            ),
-        ]
-        code_root = os.environ.get("APPLIO_CODE_ROOT") or os.environ.get("APPLIO_ROOT")
-        if code_root:
-            candidates.insert(1, os.path.join(code_root, "logs", sub_dir))
+            )
+        )
         for cand in candidates:
             if os.path.exists(cand):
                 return cand

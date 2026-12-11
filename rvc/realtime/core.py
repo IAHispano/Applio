@@ -123,6 +123,11 @@ class Realtime:
         self.kwargs = None
         model_path = resolve_logs_path(model_path)
         index_path = resolve_logs_path(index_path)
+        embedder_model_custom = (
+            resolve_logs_path(embedder_model_custom)
+            if embedder_model_custom
+            else embedder_model_custom
+        )
         self.model_path = model_path
         self.index_path = index_path
         self.embedder_model = embedder_model

@@ -204,8 +204,9 @@ def format_title(title):
 
 def load_embedding(embedder_model, custom_embedder=None):
     from rvc.lib.tools.http_download import download_http
+    from rvc.lib.user_config import get_weights_dir, resolve_logs_path
 
-    embedder_root = os.path.join(now_dir, "rvc", "models", "embedders")
+    embedder_root = os.path.join(get_weights_dir(), "embedders")
     embedding_list = {
         "contentvec": os.path.join(embedder_root, "contentvec"),
         "spin": os.path.join(embedder_root, "spin"),
@@ -234,8 +235,11 @@ def load_embedding(embedder_model, custom_embedder=None):
     }
 
     if embedder_model == "custom":
-        if os.path.exists(custom_embedder):
-            model_path = custom_embedder
+        resolved_custom = (
+            resolve_logs_path(custom_embedder) if custom_embedder else None
+        )
+        if resolved_custom and os.path.exists(resolved_custom):
+            model_path = resolved_custom
         else:
             print(f"Custom embedder not found: {custom_embedder}, using contentvec")
             model_path = embedding_list["contentvec"]

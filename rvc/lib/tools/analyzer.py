@@ -1,5 +1,5 @@
 import os
-from rvc.lib.user_config import get_logs_dir
+from rvc.lib.user_config import get_logs_dir, get_outputs_dir
 import numpy as np
 import matplotlib.pyplot as plt
 import librosa.display
@@ -53,9 +53,15 @@ def plot_features(times, cent, bw, rolloff, duration):
 
 
 def analyze_audio(audio_file, save_plot_path=None):
-    save_plot_path = save_plot_path or os.path.join(
-        get_logs_dir(), "audio_analysis.png"
+    default_dir = (
+        get_outputs_dir()
+        if (os.environ.get("APPLIO_OUTPUTS_DIR") or "").strip()
+        else get_logs_dir()
     )
+    save_plot_path = save_plot_path or os.path.join(
+        default_dir, "audio_analysis.png"
+    )
+    os.makedirs(os.path.dirname(os.path.abspath(save_plot_path)), exist_ok=True)
     y, sr = librosa.load(audio_file)
     stft, duration, cent, bw, rolloff = calculate_features(y, sr)
 
