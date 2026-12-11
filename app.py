@@ -108,6 +108,12 @@ import rvc.lib.zluda
 
 # Import Tabs
 from assets.app_shell import build_workspace, create_theme, stylesheet
+from rvc.lib.user_config import (
+    get_logs_dir,
+    get_models_dir,
+    get_outputs_dir,
+    get_train_dir,
+)
 from tabs.inference.inference import inference_tab
 from tabs.train.train import train_tab
 from tabs.extra.extra import extra_tab
@@ -208,7 +214,13 @@ def launch_gradio(server_name: str, server_port: int) -> None:
         server_name=server_name,
         server_port=server_port,
         prevent_thread_lock=client_mode,
-        allowed_paths=["logs"],
+        allowed_paths=[
+            "logs",
+            get_logs_dir(),
+            get_train_dir(),
+            get_models_dir(),
+            get_outputs_dir(),
+        ],
         **(
             {
                 "theme": my_applio,

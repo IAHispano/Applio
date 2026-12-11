@@ -26,11 +26,7 @@ sys.path.append(now_dir)
 
 
 def _rel_or_abs(path):
-    try:
-        rel = os.path.relpath(path, now_dir)
-        return path if rel.startswith("..") else rel
-    except ValueError:
-        return path
+    return os.path.abspath(path)
 
 
 sup_audioext = {
