@@ -80,6 +80,9 @@ async def record(request: Request):
         if not record_audio_path:
             record_audio_path = data_path("assets", "audios", "record_audio.wav")
 
+        os.makedirs(
+            os.path.dirname(os.path.abspath(record_audio_path)), exist_ok=True
+        )
         vc_instance.record_audio = True
         vc_instance.record_audio_path = record_audio_path
         vc_instance.export_format = export_format
