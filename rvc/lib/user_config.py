@@ -31,6 +31,27 @@ def config_path():
     return directory / "config.json"
 
 
+def get_code_root() -> Path:
+    """Engine/repo root (templates, shipped weights). Separate from user data."""
+    override = os.environ.get("APPLIO_CODE_ROOT")
+    if override:
+        return Path(override).resolve()
+    return Path(__file__).resolve().parents[2]
+
+
+def get_data_root() -> Path:
+    """User-data root (models/logs/assets). Code root stays separate."""
+    override = os.environ.get("APPLIO_ROOT")
+    if override:
+        return Path(override).resolve()
+    return get_code_root()
+
+
+def data_path(*parts: str) -> str:
+    """Join paths under the user-data root."""
+    return str(get_data_root().joinpath(*parts))
+
+
 def get_logs_dir():
     """Resolve model and training storage, with an optional caller override."""
     override = os.environ.get("APPLIO_LOGS_DIR")
@@ -40,8 +61,20 @@ def get_logs_dir():
     # A saved move is applied by the host at its next startup. Standalone Python
     # and currently running sessions keep using the source until that commits.
     configured = config.get("logs_move_from") or config.get("logs_dir")
-    root = Path(os.environ.get("APPLIO_ROOT") or Path(__file__).resolve().parents[2])
+    root = get_data_root()
     return str(Path(configured).resolve() if configured else root / "logs")
+
+
+def ui_path(path, base=None) -> str:
+    """Relative to base when inside it, else absolute (for UI choices/walkers)."""
+    path = os.path.abspath(path)
+    base = os.path.abspath(base or os.getcwd())
+    try:
+        if os.path.commonpath([path, base]) == base:
+            return os.path.relpath(path, base)
+    except ValueError:
+        pass
+    return path
 
 
 def resolve_logs_path(value):
@@ -76,8 +109,8 @@ def _merge(base, overrides):
 
 
 def load_config():
-    root = Path(os.environ.get("APPLIO_ROOT") or Path(__file__).resolve().parents[2])
-    code = Path(os.environ.get("APPLIO_CODE_ROOT") or root)
+    root = get_data_root()
+    code = get_code_root()
     defaults = _read_object(code / "assets" / "config_template.json")
     file = config_path()
     if not file.exists():

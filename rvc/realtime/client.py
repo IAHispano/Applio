@@ -12,7 +12,7 @@ from .core import VoiceChanger, AUDIO_SAMPLE_RATE
 from .pipeline import CudaGraphCaptureError
 from .utils.chunks import automatic_block_frame
 from .configuration import apply_config_update
-from rvc.lib.user_config import resolve_logs_path
+from rvc.lib.user_config import data_path, resolve_logs_path
 
 app = FastAPI()
 vc_instance = None
@@ -78,9 +78,7 @@ async def record(request: Request):
 
     if record_button == "Start":
         if not record_audio_path:
-            record_audio_path = os.path.join(
-                now_dir, "assets", "audios", "record_audio.wav"
-            )
+            record_audio_path = data_path("assets", "audios", "record_audio.wav")
 
         vc_instance.record_audio = True
         vc_instance.record_audio_path = record_audio_path

@@ -17,15 +17,21 @@ start_capture()
 
 # TODO: This path is regenerated all over the place in Applio
 # should probably be in a static module for everything to reference
-CONFIG_PATH = os.path.join(now_dir, "assets", "config.json")
-os.environ.setdefault("APPLIO_CONFIG_FILE", CONFIG_PATH)
+from rvc.lib.user_config import config_path, get_data_root, get_logs_dir
 
 # The base config file to start from
 CONFIG_TEMPLATE_PATH = os.path.join(now_dir, "assets", "config_template.json")
 
-if not os.path.exists(CONFIG_PATH):
-    print("Config file not found. Creating fresh from template.")
-    shutil.copy(CONFIG_TEMPLATE_PATH, CONFIG_PATH)
+if not any(
+    os.environ.get(k) for k in ("APPLIO_CONFIG_FILE", "APPLIO_CONFIG_DIR", "APPLIO_ROOT")
+):
+    CONFIG_PATH = os.path.join(now_dir, "assets", "config.json")
+    os.environ.setdefault("APPLIO_CONFIG_FILE", CONFIG_PATH)
+    if not os.path.exists(CONFIG_PATH):
+        print("Config file not found. Creating fresh from template.")
+        shutil.copy(CONFIG_TEMPLATE_PATH, CONFIG_PATH)
+else:
+    CONFIG_PATH = str(config_path())
 
 # Plataform config
 from rvc.lib.platform import platform_config
@@ -208,7 +214,7 @@ def launch_gradio(server_name: str, server_port: int) -> None:
         server_name=server_name,
         server_port=server_port,
         prevent_thread_lock=client_mode,
-        allowed_paths=["logs"],
+        allowed_paths=["logs", str(get_data_root()), get_logs_dir()],
         **(
             {
                 "theme": my_applio,

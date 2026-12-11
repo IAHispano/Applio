@@ -12,6 +12,7 @@ sys.path.append(now_dir)
 from assets.i18n.i18n import I18nAuto
 from assets.app_shell import step_card
 from core import run_tts_script
+from rvc.lib.user_config import data_path
 from tabs.inference.inference import (
     change_choices,
     create_folder_and_move_files,
@@ -379,15 +380,13 @@ def tts_tab():
                 output_tts_path = gr.Textbox(
                     label=i18n("Output Path for TTS Audio"),
                     placeholder=i18n("Enter output path"),
-                    value=os.path.join(now_dir, "assets", "audios", "tts_output.wav"),
+                    value=data_path("assets", "audios", "tts_output.wav"),
                     interactive=True,
                 )
                 output_rvc_path = gr.Textbox(
                     label=i18n("Output Path for RVC Audio"),
                     placeholder=i18n("Enter output path"),
-                    value=os.path.join(
-                        now_dir, "assets", "audios", "tts_rvc_output.wav"
-                    ),
+                    value=data_path("assets", "audios", "tts_rvc_output.wav"),
                     interactive=True,
                 )
                 export_format = gr.Dropdown(

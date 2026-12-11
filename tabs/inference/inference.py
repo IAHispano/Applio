@@ -12,6 +12,7 @@ import torch
 from assets.i18n.i18n import I18nAuto
 from assets.app_shell import step_header
 from core import run_batch_infer_script, run_infer_script
+from rvc.lib.user_config import data_path, get_logs_dir, ui_path
 from rvc.lib.utils import format_title
 from tabs.settings.sections.filter import get_filter_trigger, load_config_filter
 from tabs.settings.sections.restart import stop_infer
@@ -21,8 +22,8 @@ i18n = I18nAuto()
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
-model_root = os.path.join(now_dir, "logs")
-audio_root = os.path.join(now_dir, "assets", "audios")
+model_root = get_logs_dir()
+audio_root = data_path("assets", "audios")
 custom_embedder_root = os.path.join(
     now_dir, "rvc", "models", "embedders", "embedders_custom"
 )
@@ -33,8 +34,8 @@ FORMANTSHIFT_DIR = os.path.join(now_dir, "assets", "formant_shift")
 os.makedirs(custom_embedder_root, exist_ok=True)
 
 custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
-model_root_relative = os.path.relpath(model_root, now_dir)
-audio_root_relative = os.path.relpath(audio_root, now_dir)
+model_root_relative = ui_path(model_root, now_dir)
+audio_root_relative = ui_path(audio_root, now_dir)
 
 sup_audioext = {
     "wav",
@@ -654,7 +655,7 @@ def inference_tab():
                                     "Select the folder containing the audios to convert."
                                 ),
                                 placeholder=i18n("Enter input path"),
-                                value=os.path.join(now_dir, "assets", "audios"),
+                                value=data_path("assets", "audios"),
                                 interactive=True,
                             )
                             output_folder_batch = gr.Textbox(
@@ -663,7 +664,7 @@ def inference_tab():
                                     "Select the folder where the output audios will be saved."
                                 ),
                                 placeholder=i18n("Enter output path"),
-                                value=os.path.join(now_dir, "assets", "audios"),
+                                value=data_path("assets", "audios"),
                                 interactive=True,
                             )
 
@@ -947,9 +948,7 @@ def inference_tab():
                             value=(
                                 output_path_fn(audio_paths[0])
                                 if audio_paths
-                                else os.path.join(
-                                    now_dir, "assets", "audios", "output.wav"
-                                )
+                                else data_path("assets", "audios", "output.wav")
                             ),
                             interactive=True,
                         )
