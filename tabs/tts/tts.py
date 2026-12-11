@@ -35,7 +35,17 @@ with open(
 ) as file:
     tts_voices_data = json.load(file)
 
-short_names = [voice.get("ShortName", "") for voice in tts_voices_data]
+
+def tts_voice_label(voice: dict) -> str:
+    friendly = voice.get("FriendlyName") or ""
+    if " - " in friendly:
+        microsoft, language = friendly.rsplit(" - ", 1)
+        return f"{language} — {microsoft}"
+    return voice.get("ShortName", "")
+
+
+voice_choices = [(tts_voice_label(v), v.get("ShortName", "")) for v in tts_voices_data]
+short_names = [v.get("ShortName", "") for v in tts_voices_data]
 
 
 def process_input(file_path):
@@ -123,22 +133,24 @@ def tts_tab():
         i18n,
         description="Pick a TTS voice, speed and enter text or upload a file.",
     ):
-        tts_voice = gr.Dropdown(
-            label=i18n("TTS Voices"),
-            info=i18n("Select the TTS voice to use for the conversion."),
-            choices=short_names,
-            interactive=True,
-            value=random.choice(short_names),
-        )
-        tts_rate = gr.Slider(
-            minimum=-100,
-            maximum=100,
-            step=1,
-            label=i18n("TTS Speed"),
-            info=i18n("Increase or decrease TTS speed."),
-            value=0,
-            interactive=True,
-        )
+        with gr.Column(scale=1, min_width=0):
+            tts_voice = gr.Dropdown(
+                label=i18n("TTS Voices"),
+                info=i18n("Select the TTS voice to use for the conversion."),
+                choices=voice_choices,
+                interactive=True,
+                value=random.choice(short_names),
+                elem_classes="applio-tts-voice",
+            )
+            tts_rate = gr.Slider(
+                minimum=-100,
+                maximum=100,
+                step=1,
+                label=i18n("TTS Speed"),
+                info=i18n("Increase or decrease TTS speed."),
+                value=0,
+                interactive=True,
+            )
         with gr.Tabs(elem_classes="applio-input-mode"):
             with gr.Tab(label=i18n("Text to Speech")):
                 tts_text = gr.Textbox(
