@@ -151,7 +151,7 @@ class VoiceConverter:
         model_path: str,
         index_path: str,
         pitch: int = 0,
-        f0_method: str = "rmvpe",
+        f0_method: str = "auto",
         index_rate: float = 0.75,
         volume_envelope: float = 1.0,
         protect: float = 0.5,
@@ -168,6 +168,7 @@ class VoiceConverter:
         inference_engine: str = None,
         onnx_precision: str = "auto",
         expected_architecture: str = None,
+        hsvc_auto_gain: bool = True,
         **kwargs,
     ):
         """
@@ -190,6 +191,7 @@ class VoiceConverter:
             embedder_model (str): Path to the embedder model.
             embedder_model_custom (str): Path to the custom embedder model.
             resample_sr (int, optional): Resample sampling rate. Default is 0.
+            hsvc_auto_gain (bool): Raise quiet HSVC files toward -16 LUFS.
             sid (int, optional): Speaker ID. Default is 0.
             **kwargs: Additional keyword arguments.
         """
@@ -304,6 +306,12 @@ class VoiceConverter:
                 out_sr,
                 kwargs["cleanup_mode"],
                 kwargs.get("cleanup_strength", 12),
+            )
+        if self.vocoder == "HSVC" and hsvc_auto_gain:
+            from backend.architectures.hsvc.level import raise_quiet_output
+
+            audio_opt = raise_quiet_output(
+                audio_opt, out_sr, getattr(self.vc, "_last_vuv_conf", None)
             )
         sf.write(audio_output_path, audio_opt, out_sr, format="WAV")
         output_path_format = (
@@ -661,9 +669,12 @@ if __name__ == "__main__":
 
     # Pitch and F0
     parser.add_argument("--pitch", type=int, default=0)
-    parser.add_argument("--f0-method", default="rmvpe")
+    parser.add_argument("--f0-method", default="auto")
     parser.add_argument("--index-rate", type=float, default=0.75)
     parser.add_argument("--volume-envelope", type=float, default=1.0)
+    parser.add_argument(
+        "--hsvc-auto-gain", action=argparse.BooleanOptionalAction, default=True
+    )
     parser.add_argument("--protect", type=float, default=0.5)
     parser.add_argument("--hop-length", type=int, default=128)
     parser.add_argument("--f0-autotune", action="store_true", default=False)

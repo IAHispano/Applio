@@ -209,7 +209,7 @@ class Pipeline:
         self,
         x,
         p_len,
-        f0_method: str = "rmvpe",
+        f0_method: str = "auto",
         pitch: int = 0,
         f0_autotune: bool = False,
         f0_autotune_strength: float = 1.0,
@@ -247,15 +247,30 @@ class Pipeline:
             )
             f0 = model.get_f0(x, self.f0_min, self.f0_max, p_len, "full")
             del model
-        elif f0_method == "rmvpe":
+        elif f0_method in ("auto", "rmvpe"):
             if "rmvpe" not in self.f0_models:
                 self.f0_models["rmvpe"] = RMVPE(
                     device=pitch_device,
                     sample_rate=self.sample_rate,
                     hop_size=self.window,
                 )
-            f0 = self.f0_models["rmvpe"].get_f0(x, filter_radius=0.03)
-            self._last_vuv_conf = getattr(self.f0_models["rmvpe"], "last_vuv_conf", None)
+            rmvpe = self.f0_models["rmvpe"]
+            f0 = rmvpe.get_f0(x, filter_radius=0.03)
+            self._last_vuv_conf = getattr(rmvpe, "last_vuv_conf", None)
+            # An explicitly configured high-register pass owns octave selection.
+            if (
+                self.is_hsvc
+                and f0_method == "auto"
+                and self._last_vuv_conf is not None
+                and not rmvpe.high_register["enabled"]
+            ):
+                from backend.architectures.hsvc.pitch import pitch_guide, refine_pitch
+
+                guide = pitch_guide(self.f0_models, x, len(f0))
+                if guide is not None:
+                    f0, self._last_vuv_conf = refine_pitch(
+                        x, f0, self._last_vuv_conf, *guide
+                    )
         elif f0_method == "fcpe":
             if "fcpe" not in self.f0_models:
                 self.f0_models["fcpe"] = FCPE(

@@ -54,3 +54,18 @@ python -m tests.benchmark.report --results-dir tests/benchmark/results/hsvc_v3_1
 
 ### 3. Adding Any New Voice Conversion Model
 Register an entry in a JSON config (`kind`: `"hsvc"`, `"rvc"`, `"passthru"`, or add a 15-line `VCModelRunner` subclass in `tests/benchmark/runners.py`), then re-run `run.py`, `speed.py`, and `report.py`. Previous models' `.jsonl` results are cached automatically and skipped on re-runs.
+
+## Checking voicing gaps
+
+Render the same source twice in Applio with pitch shift, autotune and automatic pitch adjustment off. Use `--no-hsvc-auto-gain` for both renders to isolate the pitch change. Keep the checkpoint, index, speaker and other settings fixed. Select `rmvpe` for one run and `auto` for the other. The standalone HSVC runner uses a separate inference path.
+
+Install the optional Praat binding in the benchmark environment and compare the aligned files.
+
+```bash
+python -m pip install praat-parselmouth
+python -m tests.benchmark.continuity source.flac rmvpe.wav auto.wav
+```
+
+Praat estimates pitch independently from the audio at 10 ms intervals, using a 70–950 Hz range. The script trims the files to the same whole-frame duration before analysis. It rejects duration differences over 20 ms. Align the starts yourself if a converter added latency.
+
+An interior frame has voiced source frames for 30 ms on either side. The JSON reports how many such frames lose voicing, the longest gap, and each gap's start and exclusive end in milliseconds. Review extra voiced frames and large pitch errors alongside the missing frames. A pitch tracker can confuse harmonics or overlapping voices. Listen to flagged regions at matched loudness and repeat the comparison across noise seeds.

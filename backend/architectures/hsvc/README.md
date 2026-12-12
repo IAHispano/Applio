@@ -100,6 +100,16 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
 
+### Offline pitch and output level
+
+Applio's default **auto** pitch setting starts with RMVPE. On HSVC checkpoints, it checks missing notes against SwiftF0, the input waveform and neighboring pitch estimates before applying pitch shifts or autotune. It also checks whether RMVPE tracked a subharmonic of a note at or above 950 Hz. This works with existing checkpoints and indexes. RVC keeps its usual RMVPE path.
+
+Auto uses the local `models/predictors/swift.onnx` or the HSVC predictor cache. If SwiftF0 is unavailable, Applio logs a warning and continues with RMVPE. Enabling the manual RMVPE high-register corrector takes precedence over the second pass. Select **rmvpe** or pass `--f0-method rmvpe` to reproduce the original extraction path.
+
+In **Output Settings**, Applio can raise quiet HSVC files toward −16 LUFS. This is enabled by default and independent of pitch selection. It applies one gain to the whole file, capped at 6 dB and limited by the headroom below a −1 dB peak estimated at 4× the output rate. A loud transient can keep the result below the loudness target. Disable this option when you need the original levels for mixing.
+
+To reproduce the previous pitch and output level together, use `--f0-method rmvpe --no-hsvc-auto-gain`. These settings apply to Applio file conversion, including batches and converted TTS audio. Live inference, training labels and the standalone `hsvc` CLI keep their existing behavior. For aligned comparisons, see the [continuity benchmark](../../../tests/benchmark/README.md#checking-voicing-gaps).
+
 ---
 
 ## Pretraining HSVC on Custom Datasets

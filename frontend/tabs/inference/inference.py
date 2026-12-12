@@ -185,6 +185,7 @@ def update_sliders(preset):
         values.get("cleanup_strength", 12),
         values.get("cleanup_stage", "input"),
         values.get("noise_gate_db", -100),
+        values.get("hsvc_auto_gain", True),
     )
 
 
@@ -219,6 +220,7 @@ def get_presets_data(
     cleanup_strength=12,
     cleanup_stage="input",
     noise_gate_db=-100,
+    hsvc_auto_gain=True,
 ):
     return {
         "pitch": pitch,
@@ -229,6 +231,7 @@ def get_presets_data(
         "cleanup_strength": cleanup_strength,
         "cleanup_stage": cleanup_stage,
         "noise_gate_db": noise_gate_db,
+        "hsvc_auto_gain": hsvc_auto_gain,
     }
 
 
@@ -242,6 +245,7 @@ def export_presets_button(
     cleanup_strength=12,
     cleanup_stage="input",
     noise_gate_db=-100,
+    hsvc_auto_gain=True,
 ):
     if preset_name:
         file_path = os.path.join(PRESETS_DIR, f"{preset_name}.json")
@@ -254,6 +258,7 @@ def export_presets_button(
             cleanup_strength,
             cleanup_stage,
             noise_gate_db,
+            hsvc_auto_gain,
         )
         with open(file_path, "w", encoding="utf-8") as json_file:
             json.dump(presets_data, json_file, ensure_ascii=False, indent=4)
@@ -768,15 +773,16 @@ def inference_tab():
                             filterable=False,
                             label=i18n("Pitch extraction algorithm"),
                             info=i18n(
-                                "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."
+                                "Auto uses RMVPE and checks uncertain HSVC notes with SwiftF0."
                             ),
                             choices=[
+                                "auto",
                                 "crepe",
                                 "rmvpe",
                                 "fcpe",
                                 "swift",
                             ],
-                            value="rmvpe",
+                            value="auto",
                             interactive=True,
                         )
                         embedder_model = gr.Dropdown(
@@ -1012,6 +1018,10 @@ def inference_tab():
                             value="WAV",
                             interactive=True,
                         )
+                        hsvc_auto_gain = gr.Checkbox(
+                            label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
+                            value=True,
+                        )
                         clear_outputs_infer = gr.Button(
                             i18n("Clear Outputs (Deletes all audios in assets/audios)")
                         )
@@ -1027,6 +1037,7 @@ def inference_tab():
                         cleanup_strength,
                         cleanup_stage,
                         noise_gate_db,
+                        hsvc_auto_gain,
                     ],
                 )
                 export_button.click(
@@ -1041,6 +1052,7 @@ def inference_tab():
                         cleanup_strength,
                         cleanup_stage,
                         noise_gate_db,
+                        hsvc_auto_gain,
                     ],
                 )
 
@@ -1052,11 +1064,12 @@ def inference_tab():
                     try:
                         gr.Info(i18n("Converting audio..."))
                         result = run_infer_script(
-                            *args[:-4],
-                            cleanup_mode=args[-4],
-                            cleanup_strength=args[-3],
-                            cleanup_stage=args[-2],
-                            noise_gate_db=args[-1],
+                            *args[:-5],
+                            cleanup_mode=args[-5],
+                            cleanup_strength=args[-4],
+                            cleanup_stage=args[-3],
+                            noise_gate_db=args[-2],
+                            hsvc_auto_gain=args[-1],
                         )
                         gr.Info(result[0])
                         return result
@@ -1081,11 +1094,12 @@ def inference_tab():
                         return message
                     try:
                         return run_batch_infer_script(
-                            *args[:-4],
-                            cleanup_mode=args[-4],
-                            cleanup_strength=args[-3],
-                            cleanup_stage=args[-2],
-                            noise_gate_db=args[-1],
+                            *args[:-5],
+                            cleanup_mode=args[-5],
+                            cleanup_strength=args[-4],
+                            cleanup_stage=args[-3],
+                            noise_gate_db=args[-2],
+                            hsvc_auto_gain=args[-1],
                         )
                     except Exception:
                         traceback.print_exc()
@@ -1173,15 +1187,16 @@ def inference_tab():
                             filterable=False,
                             label=i18n("Pitch extraction algorithm"),
                             info=i18n(
-                                "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."
+                                "Auto uses RMVPE and checks uncertain HSVC notes with SwiftF0."
                             ),
                             choices=[
+                                "auto",
                                 "crepe",
                                 "rmvpe",
                                 "fcpe",
                                 "swift",
                             ],
-                            value="rmvpe",
+                            value="auto",
                             interactive=True,
                         )
                         embedder_model_batch = gr.Dropdown(
@@ -1403,6 +1418,10 @@ def inference_tab():
                             value="WAV",
                             interactive=True,
                         )
+                        hsvc_auto_gain_batch = gr.Checkbox(
+                            label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
+                            value=True,
+                        )
                         clear_outputs_batch = gr.Button(
                             i18n("Clear Outputs (Deletes all audios in assets/audios)")
                         )
@@ -1418,6 +1437,7 @@ def inference_tab():
                         cleanup_strength_batch,
                         cleanup_stage_batch,
                         noise_gate_db_batch,
+                        hsvc_auto_gain_batch,
                     ],
                 )
                 export_button.click(
@@ -1432,6 +1452,7 @@ def inference_tab():
                         cleanup_strength_batch,
                         cleanup_stage_batch,
                         noise_gate_db_batch,
+                        hsvc_auto_gain_batch,
                     ],
                     outputs=[],
                 )
@@ -1665,6 +1686,7 @@ def inference_tab():
             cleanup_strength,
             cleanup_stage,
             noise_gate_db,
+            hsvc_auto_gain,
         ],
         outputs=[vc_output1, vc_output2],
     )
@@ -1700,6 +1722,7 @@ def inference_tab():
             cleanup_strength_batch,
             cleanup_stage_batch,
             noise_gate_db_batch,
+            hsvc_auto_gain_batch,
         ],
         outputs=[vc_output3],
     ).then(

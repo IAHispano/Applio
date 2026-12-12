@@ -117,7 +117,7 @@ def _base_infer_kwargs(
     index_rate=0.3,
     volume_envelope=1.0,
     protect=0.33,
-    f0_method="rmvpe",
+    f0_method="auto",
     pth_path="",
     index_path="",
     f0_autotune=False,
@@ -137,6 +137,7 @@ def _base_infer_kwargs(
     cleanup_strength=12,
     cleanup_stage="input",
     noise_gate_db=-100.0,
+    hsvc_auto_gain=True,
 ):
     return {
         "model_path": pth_path,
@@ -163,6 +164,7 @@ def _base_infer_kwargs(
         "cleanup_strength": cleanup_strength,
         "cleanup_stage": cleanup_stage,
         "noise_gate_db": noise_gate_db,
+        "hsvc_auto_gain": hsvc_auto_gain,
     }
 
 
@@ -193,6 +195,7 @@ def run_infer_script(
     cleanup_strength: float = 12,
     cleanup_stage: str = "input",
     noise_gate_db: float = -100.0,
+    hsvc_auto_gain: bool = True,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -219,6 +222,7 @@ def run_infer_script(
         cleanup_strength=cleanup_strength,
         cleanup_stage=cleanup_stage,
         noise_gate_db=noise_gate_db,
+        hsvc_auto_gain=hsvc_auto_gain,
     )
     kwargs["audio_input_path"] = input_path
     kwargs["audio_output_path"] = output_path
@@ -256,6 +260,7 @@ def run_batch_infer_script(
     cleanup_strength: float = 12,
     cleanup_stage: str = "input",
     noise_gate_db: float = -100.0,
+    hsvc_auto_gain: bool = True,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -282,6 +287,7 @@ def run_batch_infer_script(
         cleanup_strength=cleanup_strength,
         cleanup_stage=cleanup_stage,
         noise_gate_db=noise_gate_db,
+        hsvc_auto_gain=hsvc_auto_gain,
     )
     kwargs["audio_input_paths"] = input_folder
     kwargs["audio_output_path"] = output_folder
@@ -325,6 +331,7 @@ def run_tts_script(
     hstts_speaker: str = None,
     hstts_decoder: str = None,
     hstts_voice_source: str = "default",
+    hsvc_auto_gain: bool = True,
 ):
     if tts_mode not in ("auto", "hsvc-native", "edge-hsvc", "edge-rvc"):
         raise ValueError(f"Unknown text-to-speech route: {tts_mode}")
@@ -439,6 +446,7 @@ def run_tts_script(
             model_path=pth_path,
             index_path=index_path or "",
             expected_architecture=expected_architecture,
+            hsvc_auto_gain=hsvc_auto_gain,
             f0_autotune=f0_autotune,
             f0_autotune_strength=f0_autotune_strength,
             proposed_pitch=proposed_pitch,
@@ -1031,6 +1039,11 @@ def _infer_opts(func):
             help="Control the influence of the index file on the output.",
         ),
         click.option(
+            "--hsvc-auto-gain/--no-hsvc-auto-gain",
+            default=True,
+            help="Raise quiet HSVC conversions toward -16 LUFS, by up to 6 dB.",
+        ),
+        click.option(
             "--volume-envelope",
             type=click.FloatRange(0, 1),
             default=1.0,
@@ -1046,6 +1059,7 @@ def _infer_opts(func):
             "--f0-method",
             type=click.Choice(
                 [
+                    "auto",
                     "crepe",
                     "rmvpe",
                     "fcpe",
@@ -1055,8 +1069,8 @@ def _infer_opts(func):
                     "hybrid[crepe+rmvpe+fcpe]",
                 ]
             ),
-            default="rmvpe",
-            help="Choose the pitch extraction algorithm.",
+            default="auto",
+            help="Auto uses RMVPE and checks uncertain HSVC notes with SwiftF0.",
         ),
         click.option(
             "--f0-autotune",
@@ -1160,7 +1174,7 @@ def cli(ctx):
     "--output-path", required=True, help="Full path to the output audio file."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the RVC model file (.pth)."
+    "--pth-path", required=True, help="Full path to the HSVC or RVC model file (.pth)."
 )
 @click.option(
     "--index-path", required=True, help="Full path to the index file (.index)."
@@ -1181,7 +1195,7 @@ def infer(**kwargs):
     "--output-folder", required=True, help="Folder for saving output audio files."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the RVC model file (.pth)."
+    "--pth-path", required=True, help="Full path to the HSVC or RVC model file (.pth)."
 )
 @click.option(
     "--index-path", required=True, help="Full path to the index file (.index)."
