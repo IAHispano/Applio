@@ -138,6 +138,7 @@ def _base_infer_kwargs(
     cleanup_stage="input",
     noise_gate_db=-100.0,
     hsvc_auto_gain=True,
+    hsvc_clarity=True,
 ):
     return {
         "model_path": pth_path,
@@ -165,6 +166,7 @@ def _base_infer_kwargs(
         "cleanup_stage": cleanup_stage,
         "noise_gate_db": noise_gate_db,
         "hsvc_auto_gain": hsvc_auto_gain,
+        "hsvc_clarity": hsvc_clarity,
     }
 
 
@@ -196,6 +198,7 @@ def run_infer_script(
     cleanup_stage: str = "input",
     noise_gate_db: float = -100.0,
     hsvc_auto_gain: bool = True,
+    hsvc_clarity: bool = True,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -223,6 +226,7 @@ def run_infer_script(
         cleanup_stage=cleanup_stage,
         noise_gate_db=noise_gate_db,
         hsvc_auto_gain=hsvc_auto_gain,
+        hsvc_clarity=hsvc_clarity,
     )
     kwargs["audio_input_path"] = input_path
     kwargs["audio_output_path"] = output_path
@@ -261,6 +265,7 @@ def run_batch_infer_script(
     cleanup_stage: str = "input",
     noise_gate_db: float = -100.0,
     hsvc_auto_gain: bool = True,
+    hsvc_clarity: bool = True,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -288,6 +293,7 @@ def run_batch_infer_script(
         cleanup_stage=cleanup_stage,
         noise_gate_db=noise_gate_db,
         hsvc_auto_gain=hsvc_auto_gain,
+        hsvc_clarity=hsvc_clarity,
     )
     kwargs["audio_input_paths"] = input_folder
     kwargs["audio_output_path"] = output_folder
@@ -332,6 +338,7 @@ def run_tts_script(
     hstts_decoder: str = None,
     hstts_voice_source: str = "default",
     hsvc_auto_gain: bool = True,
+    hsvc_clarity: bool = True,
 ):
     if tts_mode not in ("auto", "hsvc-native", "edge-hsvc", "edge-rvc"):
         raise ValueError(f"Unknown text-to-speech route: {tts_mode}")
@@ -447,6 +454,7 @@ def run_tts_script(
             index_path=index_path or "",
             expected_architecture=expected_architecture,
             hsvc_auto_gain=hsvc_auto_gain,
+            hsvc_clarity=hsvc_clarity,
             f0_autotune=f0_autotune,
             f0_autotune_strength=f0_autotune_strength,
             proposed_pitch=proposed_pitch,
@@ -1042,6 +1050,11 @@ def _infer_opts(func):
             "--hsvc-auto-gain/--no-hsvc-auto-gain",
             default=True,
             help="Raise quiet HSVC conversions toward -16 LUFS, by up to 6 dB.",
+        ),
+        click.option(
+            "--hsvc-clarity/--no-hsvc-clarity",
+            default=True,
+            help="Preserve consonant detail and rapid changes in energy in HSVC.",
         ),
         click.option(
             "--volume-envelope",

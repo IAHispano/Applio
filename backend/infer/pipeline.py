@@ -552,6 +552,7 @@ class Pipeline:
         proposed_pitch,
         proposed_pitch_threshold,
         audio_fullband=None,
+        hsvc_clarity=True,
     ):
         """
         The main pipeline function for performing voice conversion.
@@ -574,6 +575,7 @@ class Pipeline:
             hop_length: Hop length for F0 estimation methods.
             f0_autotune: Whether to apply autotune to the F0 contour.
             audio_fullband: Optional source at the HSVC model sample rate for energy controls.
+            hsvc_clarity: Preserve short changes in articulation on HSVC renders.
         """
         if file_index != "" and os.path.exists(file_index) and index_rate > 0:
             try:
@@ -669,6 +671,11 @@ class Pipeline:
                 (pad_samples, pad_samples),
                 mode="reflect",
             )
+        apply_clarity = hsvc_clarity and pitch_guidance and fullband_pad is not None
+        if apply_clarity and getattr(index, "nprobe", None) == 1:
+            # A single IVF cell often misses close matches for short sounds.
+            # Widen only the default search on this in-memory index.
+            index.nprobe = min(8, index.nlist)
         xfade = min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr)) if (is_hsvc and len(opt_ts) > 0) else 0
         # For HSVC, compute energy controls and clean_hsvc_controls ONCE globally across the
         # full track (eliminating chunk-to-chunk loudness/floor steps) and carry coherent
@@ -707,6 +714,10 @@ class Pipeline:
             f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full = clean_hsvc_controls(
                 f0_full, vuv_full, e_full, hf_full
             )
+            if apply_clarity:
+                from backend.architectures.hsvc.articulation import support_voiced_onsets
+
+                vuv_c_full = support_voiced_onsets(f0_c_full, vuv_c_full, e_c_full)
             hsvc_full_controls = (f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full)
             if len(opt_ts) > 0:
                 hsvc_clean_f0_full = clean_source_f0(f0_c_full)
@@ -872,6 +883,18 @@ class Pipeline:
             audio_opt = merged
         else:
             audio_opt = np.concatenate(audio_opt)
+        if apply_clarity:
+            from backend.architectures.hsvc.articulation import restore_articulation
+
+            # Work on the joined file so local contrast is continuous at seams.
+            pad_frames = self.t_pad // self.window
+            audio_opt = restore_articulation(
+                fullband_pad[pad_samples : pad_samples + len(audio_fullband)],
+                audio_opt,
+                self.tgt_sr,
+                f0_c_full[0, pad_frames : p_len - pad_frames].cpu().numpy(),
+                vuv_c_full[0, pad_frames : p_len - pad_frames].cpu().numpy(),
+            )
         if volume_envelope != 1:
             audio_opt = AudioProcessor.change_rms(
                 audio, self.sample_rate, audio_opt, self.tgt_sr, volume_envelope

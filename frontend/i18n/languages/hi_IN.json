@@ -286,6 +286,7 @@
     "Preprocess output": "प्रीप्रोसेस आउटपुट",
     "Preprocessing dataset...": "Dataset प्रीप्रोसेस हो रहा है...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Prerequisites चेक पूरा हो गया है। गायब फ़ाइलें डाउनलोड कर ली गई हैं, और अब आप प्रीप्रोसेसिंग शुरू कर सकते हैं।",
+    "Preserve consonant detail in HSVC": "HSVC में व्यंजनों की स्पष्टता बनाए रखें",
     "Preset Name": "प्रीसेट का नाम",
     "Preset Settings": "प्रीसेट सेटिंग्स",
     "Presets are located in /assets/formant_shift folder": "प्रीसेट /assets/formant_shift फ़ोल्डर में स्थित हैं",

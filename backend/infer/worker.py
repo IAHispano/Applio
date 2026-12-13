@@ -81,6 +81,7 @@ def map_params(params: dict, input_path: str, output_path: str) -> dict:
         "index_rate": float(params.get("indexRate", 0.75)),
         "volume_envelope": float(params.get("volumeEnvelope", 1.0)),
         "hsvc_auto_gain": to_bool(params.get("hsvcAutoGain"), default=True),
+        "hsvc_clarity": to_bool(params.get("hsvcClarity"), default=True),
         "protect": float(params.get("protect", 0.5)),
         "f0_method": str(params.get("f0Method", "auto")),
         "inference_engine": params.get("inferenceEngine", "torch"),

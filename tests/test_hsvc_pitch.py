@@ -259,8 +259,9 @@ def test_offline_cli_respects_explicit_pitch_selection(monkeypatch, command, met
         "",
     ]
     if method:
-        args += ["--f0-method", method, "--no-hsvc-auto-gain"]
+        args += ["--f0-method", method, "--no-hsvc-auto-gain", "--no-hsvc-clarity"]
     result = CliRunner().invoke(core.cli, args)
     assert result.exit_code == 0, result.output
     assert seen["f0_method"] == (method or "auto")
     assert seen["hsvc_auto_gain"] is (method is None)
+    assert seen["hsvc_clarity"] is (method is None)

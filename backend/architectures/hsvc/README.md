@@ -100,15 +100,19 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
 
-### Offline pitch and output level
+### Offline pitch, articulation and output level
 
 Applio's default **auto** pitch setting starts with RMVPE. On HSVC checkpoints, it checks missing notes against SwiftF0, the input waveform and neighboring pitch estimates before applying pitch shifts or autotune. It also checks whether RMVPE tracked a subharmonic of a note at or above 950 Hz. This works with existing checkpoints and indexes. RVC keeps its usual RMVPE path.
 
 Auto uses the local `models/predictors/swift.onnx` or the HSVC predictor cache. If SwiftF0 is unavailable, Applio logs a warning and continues with RMVPE. Enabling the manual RMVPE high-register corrector takes precedence over the second pass. Select **rmvpe** or pass `--f0-method rmvpe` to reproduce the original extraction path.
 
+**Preserve consonant detail in HSVC** is on by default. Following an audible unvoiced sound, a stable pitch estimate can strengthen the opening cycles of a vowel without extending the note. The converter also compares short changes in energy across broad frequency bands to preserve consonant releases and brief closures. It reconstructs the output from the converted voice's spectrum and phase. The input waveform is never mixed into the result. Formant shifting bypasses this processing because it uses a different input path.
+
+With this option on, an IVF voice index set to search just one cell will search up to eight cells per query. This can improve matches for short sounds at a small cost in conversion time. Other probe counts and the index file on disk stay unchanged.
+
 In **Output Settings**, Applio can raise quiet HSVC files toward −16 LUFS. This is enabled by default and independent of pitch selection. It applies one gain to the whole file, capped at 6 dB and limited by the headroom below a −1 dB peak estimated at 4× the output rate. A loud transient can keep the result below the loudness target. Disable this option when you need the original levels for mixing.
 
-To reproduce the previous pitch and output level together, use `--f0-method rmvpe --no-hsvc-auto-gain`. These settings apply to Applio file conversion, including batches and converted TTS audio. Live inference, training labels and the standalone `hsvc` CLI keep their existing behavior. For aligned comparisons, see the [continuity benchmark](../../../tests/benchmark/README.md#checking-voicing-gaps).
+Use `--no-hsvc-clarity` to disable the articulation pass independently. To use the original pitch extraction, articulation and level settings together, pass `--f0-method rmvpe --no-hsvc-clarity --no-hsvc-auto-gain`. These controls apply to Applio file conversion, including batches and converted TTS audio. Live inference, training labels and the standalone `hsvc` CLI keep their existing behavior. For aligned comparisons, see the [continuity benchmark](../../../tests/benchmark/README.md#checking-voicing-gaps).
 
 ---
 

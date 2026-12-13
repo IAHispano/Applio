@@ -286,6 +286,7 @@
     "Preprocess output": "Önişleme çıktısı",
     "Preprocessing dataset...": "Dataset önişleniyor...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Ön gereksinim kontrolü tamamlandı. Eksik dosyalar indirildi, artık önişlemeye başlayabilirsiniz.",
+    "Preserve consonant detail in HSVC": "HSVC’de ünsüzlerin netliğini koru",
     "Preset Name": "Ön Ayar Adı",
     "Preset Settings": "Ön Ayar Ayarları",
     "Presets are located in /assets/formant_shift folder": "Ön ayarlar /assets/formant_shift klasöründe bulunur",

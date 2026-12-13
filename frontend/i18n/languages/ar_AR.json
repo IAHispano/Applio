@@ -286,6 +286,7 @@
     "Preprocess output": "مخرج المعالجة المسبقة",
     "Preprocessing dataset...": "جاري المعالجة المسبقة لمجموعة البيانات...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "اكتمل فحص المتطلبات الأساسية. تم تحميل الملفات الناقصة، ويمكنك الآن بدء المعالجة المسبقة.",
+    "Preserve consonant detail in HSVC": "الحفاظ على وضوح الحروف الساكنة في HSVC",
     "Preset Name": "اسم الإعداد المسبق",
     "Preset Settings": "إعدادات مسبقة",
     "Presets are located in /assets/formant_shift folder": "توجد الإعدادات المسبقة في مجلد /assets/formant_shift",

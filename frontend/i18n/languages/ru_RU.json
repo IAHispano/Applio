@@ -286,6 +286,7 @@
     "Preprocess output": "Вывод предобработки",
     "Preprocessing dataset...": "Предобработка датасета...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Проверка зависимостей завершена. Недостающие файлы были загружены, теперь вы можете начать предобработку.",
+    "Preserve consonant detail in HSVC": "Сохранять чёткость согласных в HSVC",
     "Preset Name": "Имя пресета",
     "Preset Settings": "Настройки пресета",
     "Presets are located in /assets/formant_shift folder": "Пресеты находятся в папке /assets/formant_shift",

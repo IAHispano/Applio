@@ -286,6 +286,7 @@
     "Preprocess output": "预处理输出",
     "Preprocessing dataset...": "正在预处理数据集...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "前置条件检查完成。缺失文件已下载，你现在可以开始预处理了。",
+    "Preserve consonant detail in HSVC": "在 HSVC 中保留辅音细节",
     "Preset Name": "预设名称",
     "Preset Settings": "预设设置",
     "Presets are located in /assets/formant_shift folder": "预设位于 /assets/formant_shift 文件夹中",

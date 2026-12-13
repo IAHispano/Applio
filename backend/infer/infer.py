@@ -169,6 +169,7 @@ class VoiceConverter:
         onnx_precision: str = "auto",
         expected_architecture: str = None,
         hsvc_auto_gain: bool = True,
+        hsvc_clarity: bool = True,
         **kwargs,
     ):
         """
@@ -192,6 +193,7 @@ class VoiceConverter:
             embedder_model_custom (str): Path to the custom embedder model.
             resample_sr (int, optional): Resample sampling rate. Default is 0.
             hsvc_auto_gain (bool): Raise quiet HSVC files toward -16 LUFS.
+            hsvc_clarity (bool): Preserve HSVC consonants and rapid changes in energy.
             sid (int, optional): Speaker ID. Default is 0.
             **kwargs: Additional keyword arguments.
         """
@@ -283,6 +285,7 @@ class VoiceConverter:
             proposed_pitch=proposed_pitch,
             proposed_pitch_threshold=proposed_pitch_threshold,
             audio_fullband=audio_fullband,
+            hsvc_clarity=hsvc_clarity,
         )
 
         out_sr = self.tgt_sr
@@ -674,6 +677,9 @@ if __name__ == "__main__":
     parser.add_argument("--volume-envelope", type=float, default=1.0)
     parser.add_argument(
         "--hsvc-auto-gain", action=argparse.BooleanOptionalAction, default=True
+    )
+    parser.add_argument(
+        "--hsvc-clarity", action=argparse.BooleanOptionalAction, default=True
     )
     parser.add_argument("--protect", type=float, default=0.5)
     parser.add_argument("--hop-length", type=int, default=128)

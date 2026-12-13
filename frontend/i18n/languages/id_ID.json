@@ -286,6 +286,7 @@
     "Preprocess output": "Output pra-proses",
     "Preprocessing dataset...": "Memproses dataset...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Pemeriksaan prasyarat selesai. File yang kurang telah diunduh, dan Anda sekarang dapat memulai pra-proses.",
+    "Preserve consonant detail in HSVC": "Pertahankan kejelasan konsonan di HSVC",
     "Preset Name": "Nama Preset",
     "Preset Settings": "Pengaturan Preset",
     "Presets are located in /assets/formant_shift folder": "Preset terletak di folder /assets/formant_shift",

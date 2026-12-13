@@ -186,6 +186,7 @@ def update_sliders(preset):
         values.get("cleanup_stage", "input"),
         values.get("noise_gate_db", -100),
         values.get("hsvc_auto_gain", True),
+        values.get("hsvc_clarity", True),
     )
 
 
@@ -221,6 +222,7 @@ def get_presets_data(
     cleanup_stage="input",
     noise_gate_db=-100,
     hsvc_auto_gain=True,
+    hsvc_clarity=True,
 ):
     return {
         "pitch": pitch,
@@ -232,6 +234,7 @@ def get_presets_data(
         "cleanup_stage": cleanup_stage,
         "noise_gate_db": noise_gate_db,
         "hsvc_auto_gain": hsvc_auto_gain,
+        "hsvc_clarity": hsvc_clarity,
     }
 
 
@@ -246,6 +249,7 @@ def export_presets_button(
     cleanup_stage="input",
     noise_gate_db=-100,
     hsvc_auto_gain=True,
+    hsvc_clarity=True,
 ):
     if preset_name:
         file_path = os.path.join(PRESETS_DIR, f"{preset_name}.json")
@@ -259,6 +263,7 @@ def export_presets_button(
             cleanup_stage,
             noise_gate_db,
             hsvc_auto_gain,
+            hsvc_clarity,
         )
         with open(file_path, "w", encoding="utf-8") as json_file:
             json.dump(presets_data, json_file, ensure_ascii=False, indent=4)
@@ -1022,6 +1027,9 @@ def inference_tab():
                             label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
                             value=True,
                         )
+                        hsvc_clarity = gr.Checkbox(
+                            label=i18n("Preserve consonant detail in HSVC"), value=True
+                        )
                         clear_outputs_infer = gr.Button(
                             i18n("Clear Outputs (Deletes all audios in assets/audios)")
                         )
@@ -1038,6 +1046,7 @@ def inference_tab():
                         cleanup_stage,
                         noise_gate_db,
                         hsvc_auto_gain,
+                        hsvc_clarity,
                     ],
                 )
                 export_button.click(
@@ -1053,8 +1062,23 @@ def inference_tab():
                         cleanup_stage,
                         noise_gate_db,
                         hsvc_auto_gain,
+                        hsvc_clarity,
                     ],
                 )
+
+                def run_conversion(convert, args):
+                    # The UI skips the engine and precision parameters, so
+                    # pass the remaining settings by name on both routes.
+                    keys = (
+                        "cleanup_mode",
+                        "cleanup_strength",
+                        "cleanup_stage",
+                        "noise_gate_db",
+                        "hsvc_auto_gain",
+                        "hsvc_clarity",
+                    )
+                    count = len(keys)
+                    return convert(*args[:-count], **dict(zip(keys, args[-count:])))
 
                 def enforce_terms(terms_accepted, *args):
                     if not terms_accepted:
@@ -1063,14 +1087,7 @@ def inference_tab():
                         return message, None
                     try:
                         gr.Info(i18n("Converting audio..."))
-                        result = run_infer_script(
-                            *args[:-5],
-                            cleanup_mode=args[-5],
-                            cleanup_strength=args[-4],
-                            cleanup_stage=args[-3],
-                            noise_gate_db=args[-2],
-                            hsvc_auto_gain=args[-1],
-                        )
+                        result = run_conversion(run_infer_script, args)
                         gr.Info(result[0])
                         return result
                     except Exception:
@@ -1093,14 +1110,7 @@ def inference_tab():
                         gr.Info(message)
                         return message
                     try:
-                        return run_batch_infer_script(
-                            *args[:-5],
-                            cleanup_mode=args[-5],
-                            cleanup_strength=args[-4],
-                            cleanup_stage=args[-3],
-                            noise_gate_db=args[-2],
-                            hsvc_auto_gain=args[-1],
-                        )
+                        return run_conversion(run_batch_infer_script, args)
                     except Exception:
                         traceback.print_exc()
                         return i18n(
@@ -1422,6 +1432,9 @@ def inference_tab():
                             label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
                             value=True,
                         )
+                        hsvc_clarity_batch = gr.Checkbox(
+                            label=i18n("Preserve consonant detail in HSVC"), value=True
+                        )
                         clear_outputs_batch = gr.Button(
                             i18n("Clear Outputs (Deletes all audios in assets/audios)")
                         )
@@ -1438,6 +1451,7 @@ def inference_tab():
                         cleanup_stage_batch,
                         noise_gate_db_batch,
                         hsvc_auto_gain_batch,
+                        hsvc_clarity_batch,
                     ],
                 )
                 export_button.click(
@@ -1453,6 +1467,7 @@ def inference_tab():
                         cleanup_stage_batch,
                         noise_gate_db_batch,
                         hsvc_auto_gain_batch,
+                        hsvc_clarity_batch,
                     ],
                     outputs=[],
                 )
@@ -1687,6 +1702,7 @@ def inference_tab():
             cleanup_stage,
             noise_gate_db,
             hsvc_auto_gain,
+            hsvc_clarity,
         ],
         outputs=[vc_output1, vc_output2],
     )
@@ -1723,6 +1739,7 @@ def inference_tab():
             cleanup_stage_batch,
             noise_gate_db_batch,
             hsvc_auto_gain_batch,
+            hsvc_clarity_batch,
         ],
         outputs=[vc_output3],
     ).then(

@@ -286,6 +286,7 @@
     "Preprocess output": "Output preprocessamento",
     "Preprocessing dataset...": "Preprocessamento dataset...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Controllo prerequisiti completato. I file mancanti sono stati scaricati, ora puoi iniziare il preprocessamento.",
+    "Preserve consonant detail in HSVC": "Mantieni la nitidezza delle consonanti in HSVC",
     "Preset Name": "Nome Preset",
     "Preset Settings": "Impostazioni Preset",
     "Presets are located in /assets/formant_shift folder": "I preset si trovano nella cartella /assets/formant_shift",

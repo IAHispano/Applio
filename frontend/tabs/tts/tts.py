@@ -374,6 +374,9 @@ def tts_tab():
                     label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
                     value=True,
                 )
+                hsvc_clarity = gr.Checkbox(
+                    label=i18n("Preserve consonant detail in HSVC"), value=True
+                )
                 cleanup_mode = gr.Dropdown(
                     label=i18n("Audio cleanup"),
                     choices=[
@@ -547,8 +550,9 @@ def tts_tab():
             gr.Info(i18n("Starting text-to-speech..."))
             mode, native_model, language, speaker, voice_source = args[-5:]
             result = run_tts_script(
-                *args[:-6],
-                hsvc_auto_gain=args[-6],
+                *args[:-7],
+                hsvc_auto_gain=args[-7],
+                hsvc_clarity=args[-6],
                 tts_mode=mode,
                 hstts_model=native_model,
                 hstts_language=language,
@@ -698,6 +702,7 @@ def tts_tab():
             cleanup_mode,
             cleanup_strength,
             hsvc_auto_gain,
+            hsvc_clarity,
             tts_mode,
             hstts_model,
             hstts_language,

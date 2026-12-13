@@ -286,6 +286,7 @@
     "Preprocess output": "Kết quả tiền xử lý",
     "Preprocessing dataset...": "Đang tiền xử lý dataset...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "Kiểm tra các điều kiện tiên quyết đã hoàn tất. Các tệp còn thiếu đã được tải xuống, giờ bạn có thể bắt đầu tiền xử lý.",
+    "Preserve consonant detail in HSVC": "Giữ độ rõ của phụ âm trong HSVC",
     "Preset Name": "Tên Cài đặt sẵn",
     "Preset Settings": "Cài đặt sẵn",
     "Presets are located in /assets/formant_shift folder": "Các cài đặt sẵn nằm trong thư mục /assets/formant_shift",

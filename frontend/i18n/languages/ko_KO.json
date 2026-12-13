@@ -286,6 +286,7 @@
     "Preprocess output": "전처리 출력",
     "Preprocessing dataset...": "데이터셋 전처리 중...",
     "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing.": "필수 요소 확인 완료. 누락된 파일이 다운로드되었으며, 이제 전처리를 시작할 수 있습니다.",
+    "Preserve consonant detail in HSVC": "HSVC에서 자음의 선명도 유지",
     "Preset Name": "프리셋 이름",
     "Preset Settings": "프리셋 설정",
     "Presets are located in /assets/formant_shift folder": "프리셋은 /assets/formant_shift 폴더에 있습니다",

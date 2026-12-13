@@ -57,7 +57,10 @@ Register an entry in a JSON config (`kind`: `"hsvc"`, `"rvc"`, `"passthru"`, or 
 
 ## Checking voicing gaps
 
-Render the same source twice in Applio with pitch shift, autotune and automatic pitch adjustment off. Use `--no-hsvc-auto-gain` for both renders to isolate the pitch change. Keep the checkpoint, index, speaker and other settings fixed. Select `rmvpe` for one run and `auto` for the other. The standalone HSVC runner uses a separate inference path.
+Render the same source twice in Applio with pitch shift, autotune and automatic pitch adjustment off. Keep the checkpoint, index, speaker and other settings fixed. The standalone HSVC runner uses a separate inference path.
+
+- To isolate pitch extraction, use `--no-hsvc-auto-gain --no-hsvc-clarity` for both renders. Select `rmvpe` for one run and `auto` for the other.
+- To isolate articulation, use the same pitch extractor and `--no-hsvc-auto-gain` for both renders. Compare `--hsvc-clarity` with `--no-hsvc-clarity`. Include short consonant releases, sustained notes, breaths and pauses.
 
 Install the optional Praat binding in the benchmark environment and compare the aligned files.
 
