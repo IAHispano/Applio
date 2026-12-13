@@ -7,6 +7,39 @@ import soundfile as sf
 from tests.benchmark.continuity import compare, continuity
 
 
+def test_onsets_separate_late_entries_from_continuous_voicing():
+    reference = np.zeros(80)
+    for start in (5, 20, 35, 50, 65):
+        reference[start : start + 8] = 220
+    render = reference.copy()
+    render[5:7] = 0  # 20 ms late, still within tolerance
+    render[20:23] = 0  # 30 ms late
+    render[35:43] = 0
+    render[36] = 220  # a single detection does not count
+    render[47:50] = 220  # continuous voice across the leading gap
+    assert continuity(reference, render)["onsets"] == {
+        "count": 5,
+        "late_or_missing_ms": [200, 350],
+        "voiced_through_gap_ms": [500],
+    }
+
+
+def test_onsets_need_context_and_a_sustained_source_note():
+    reference = np.zeros(37)
+    reference[:8] = 180
+    reference[10:16] = 180  # only 20 ms of preceding silence
+    reference[19:24] = 180  # too short
+    reference[27:33] = 180  # exactly 30 ms of silence and 60 ms of voice
+    reference[36:] = 180
+    result = continuity(reference, np.zeros_like(reference))
+    assert result["onsets"] == {
+        "count": 1,
+        "late_or_missing_ms": [270],
+        "voiced_through_gap_ms": [],
+    }
+    assert continuity(np.zeros(25), np.zeros(25))["onsets"]["count"] == 0
+
+
 def test_missing_frames_exclude_onsets_and_count_separate_gaps():
     reference = np.zeros(40)
     reference[5:35] = 220

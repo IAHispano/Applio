@@ -69,3 +69,10 @@ python -m tests.benchmark.continuity source.flac rmvpe.wav auto.wav
 Praat estimates pitch independently from the audio at 10 ms intervals, using a 70–950 Hz range. The script trims the files to the same whole-frame duration before analysis. It rejects duration differences over 20 ms. Align the starts yourself if a converter added latency.
 
 An interior frame has voiced source frames for 30 ms on either side. The JSON reports how many such frames lose voicing, the longest gap, and each gap's start and exclusive end in milliseconds. Review extra voiced frames and large pitch errors alongside the missing frames. A pitch tracker can confuse harmonics or overlapping voices. Listen to flagged regions at matched loudness and repeat the comparison across noise seeds.
+
+The `onsets` section checks entries after at least 30 ms without detected pitch, followed by at least 60 ms of continuous source voicing. Both lists give **source timestamps** in milliseconds.
+
+- `late_or_missing_ms` flags entries where the render lacks two consecutive voiced frames starting within the first 30 ms.
+- `voiced_through_gap_ms` flags entries where the render stays voiced from 30 ms before the source onset through its first frame.
+
+Use the timestamps to find moments for listening. A brief resonance can register as pitch, and a timely vowel can still have a weak consonant.

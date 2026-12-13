@@ -35,8 +35,29 @@ def pitch_track(audio):
     return track
 
 
+def _onsets(voiced, converted):
+    """Check vowel entries separately from gaps inside sustained notes."""
+    starts = np.flatnonzero(~voiced[:-1] & voiced[1:]) + 1
+    starts = starts[(starts >= 3) & (starts + 6 <= len(voiced))]
+    # Require a 30 ms unvoiced lead-in and a stable 60 ms voiced run.
+    frames = starts[:, None] + np.arange(-3, 6)
+    source = voiced[frames]
+    keep = ~source[:, :3].any(axis=1) & source[:, 3:].all(axis=1)
+    output = converted[frames[keep]]
+    times = starts[keep] * 10
+    # One isolated pitch detection can be noise. Require two consecutive
+    # voiced frames beginning in the first 30 ms of the reference note.
+    timely = (output[:, 3:6] & output[:, 4:7]).any(axis=1)
+    through = output[:, :4].all(axis=1)
+    return {
+        "count": len(times),
+        "late_or_missing_ms": times[~timely].tolist(),
+        "voiced_through_gap_ms": times[through].tolist(),
+    }
+
+
 def continuity(reference, render):
-    """Measure gaps away from the beginnings and ends of voiced regions."""
+    """Measure voiced entries and gaps inside sustained notes."""
     if reference.shape != render.shape:
         raise ValueError("Pitch tracks must share a frame grid")
     voiced = reference > 0
@@ -48,6 +69,7 @@ def continuity(reference, render):
     scores = pitch_f1_and_cents(reference, render)
     return {
         **{k: v if np.isfinite(v) else None for k, v in scores.items()},
+        "onsets": _onsets(voiced, render > 0),
         "interior_frames": int(interior.sum()),
         "missing_interior_frames": int(missing.sum()),
         "longest_gap_ms": max(
