@@ -389,7 +389,7 @@ def test_offline_hsvc_chunking_carries_global_controls_phase_and_noise(monkeypat
         return harm[0, 0].numpy()
 
     monkeypatch.setattr(pipeline, "voice_conversion", capture)
-    pipeline.pipeline(
+    output = pipeline.pipeline(
         model=None,
         net_g=generator,
         sid=0,
@@ -409,6 +409,9 @@ def test_offline_hsvc_chunking_carries_global_controls_phase_and_noise(monkeypat
         audio_fullband=fullband,
     )
 
+    # Constant level exposes a spurious minimum at the last frame when the
+    # power window is zero padded. A full crossfade must fit before the end.
+    assert len(output) == len(fullband)
     assert len(captured) == 2
     (_, ctrls0, st0), (_, ctrls1, st1) = captured
     assert ctrls0 is not None and ctrls1 is not None

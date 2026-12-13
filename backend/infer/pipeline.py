@@ -591,8 +591,13 @@ class Pipeline:
                 query_frames = self.t_query // self.window
                 center_frames = self.t_center // self.window
                 for center in range(center_frames, frame_count, center_frames):
-                    start = center - query_frames
-                    stop = center + query_frames
+                    # The five-frame power estimate needs two real frames on
+                    # either side. A split in the last frame also leaves too
+                    # little audio for the 20 ms crossfade and adds 10 ms.
+                    start = max(2, center - query_frames)
+                    stop = min(frame_count - 2, center + query_frames)
+                    if start >= stop:
+                        continue
                     split = start + np.argmin(seam_power[start:stop])
                     opt_ts.append(int(split) * self.window)
             else:
