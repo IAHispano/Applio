@@ -511,17 +511,24 @@ class Pipeline:
         return audio1
 
     def _retrieve_speaker_embeddings(self, feats, index, big_npy, index_rate):
+        if not len(big_npy):
+            return feats
         npy = feats[0].cpu().numpy()
-        score, ix = index.search(npy, k=8)
-        weight = np.square(1.0 / np.maximum(score, 1e-6))
-        weight /= weight.sum(axis=1, keepdims=True)
-        npy = np.sum(big_npy[ix] * np.expand_dims(weight, axis=2), axis=1)
+        score, ix = index.search(npy, k=min(8, len(big_npy)))
+        # A nonempty IVF index can still return no neighbors for a frame.
+        # Ignore padded IDs and keep the original content on empty rows.
+        valid = (ix >= 0) & (ix < len(big_npy)) & np.isfinite(score)
+        weight = np.square(1.0 / np.maximum(np.where(valid, score, np.inf), 1e-6))
+        total = weight.sum(axis=1, keepdims=True)
+        weight /= np.where(total > 0, total, 1.0)
+        retrieved = np.sum(big_npy[np.where(valid, ix, 0)] * weight[:, :, None], axis=1)
+        np.copyto(retrieved, npy, where=total == 0)
         # FAISS scores/index data can promote this array to float64. Metal
         # rejects doubles during transfer, before operator fallback can run.
         if str(self.device).startswith("mps"):
-            npy = npy.astype(np.float32)
+            retrieved = retrieved.astype(np.float32)
         feats = (
-            torch.from_numpy(npy).unsqueeze(0).to(self.device) * index_rate
+            torch.from_numpy(retrieved).unsqueeze(0).to(self.device) * index_rate
             + (1 - index_rate) * feats
         )
         return feats
