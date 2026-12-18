@@ -1226,7 +1226,7 @@ def model_blender(**kwargs):
         kwargs["pth_path_2"],
         kwargs["ratio"],
     )
-    click.echo(f"{msg} {path}")
+    click.echo(msg if path is None else f"{msg} {path}")
 
 
 @cli.command()
