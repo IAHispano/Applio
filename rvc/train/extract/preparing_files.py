@@ -129,7 +129,5 @@ def generate_filelist(model_path: str, sample_rate: int, include_mutes: int = 2)
 
     shuffle(options)
 
-    with open(
-        os.path.join(model_path, "filelist.txt"), "w", encoding="utf-8"
-    ) as f:
+    with open(os.path.join(model_path, "filelist.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(options))
