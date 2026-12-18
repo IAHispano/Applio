@@ -14,6 +14,7 @@ now_dir = os.getcwd()
 sys.path.append(now_dir)
 
 from core import run_download_script
+from rvc.lib.user_config import get_logs_dir
 from rvc.lib.utils import format_title
 
 from assets.i18n.i18n import I18nAuto
@@ -46,7 +47,7 @@ def save_drop_model(dropbox):
             model_name = model_name.replace(rep, "")
         model_name = model_name.split(".index")[0]
 
-    model_path = os.path.join(now_dir, "logs", model_name)
+    model_path = os.path.join(get_logs_dir(), model_name)
     if not os.path.exists(model_path):
         os.makedirs(model_path)
     if os.path.exists(os.path.join(model_path, file_name)):

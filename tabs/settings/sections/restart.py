@@ -5,6 +5,8 @@ import sys
 import gradio as gr
 import psutil
 
+from rvc.lib.user_config import get_logs_dir
+
 now_dir = os.getcwd()
 
 
@@ -12,7 +14,7 @@ def stop_train(model_name: str):
     if not model_name or model_name == "":
         return
 
-    pid_file_path = os.path.join(now_dir, "logs", model_name, "config.json")
+    pid_file_path = os.path.join(get_logs_dir(), model_name, "config.json")
     killed = 0
 
     try:

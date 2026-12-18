@@ -11,6 +11,7 @@ import torch
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
+from rvc.lib.user_config import data_path, get_logs_dir, ui_path
 from rvc.realtime.callbacks import AudioCallbacks
 from rvc.realtime.audio import list_audio_device, resolve_sample_rate
 from rvc.realtime.core import AUDIO_SAMPLE_RATE
@@ -28,15 +29,16 @@ def progress_str(remaining, total):
     return f"[{filled}{empty}] {pct}%"
 
 
-model_root = os.path.join(now_dir, "logs")
+model_root = get_logs_dir()
 custom_embedder_root = os.path.join(
     now_dir, "rvc", "models", "embedders", "embedders_custom"
 )
 
 os.makedirs(custom_embedder_root, exist_ok=True)
+os.makedirs(data_path("assets", "audios"), exist_ok=True)
 
 custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
-model_root_relative = os.path.relpath(model_root, now_dir)
+model_root_relative = ui_path(model_root, now_dir)
 
 
 def normalize_path(p):
@@ -947,9 +949,7 @@ def soundfile_record_audio(
             gr.Info(i18n("Start recording..."))
 
             if not record_audio_path:
-                record_audio_path = os.path.join(
-                    now_dir, "assets", "audios", "record_audio.wav"
-                )
+                record_audio_path = data_path("assets", "audios", "record_audio.wav")
 
             callbacks.vc.send_config(
                 {
@@ -1140,7 +1140,7 @@ def realtime_tab():
                         info=i18n(
                             "The path where the output audio will be saved, by default in assets/audios/output.wav"
                         ),
-                        value=os.path.join(now_dir, "assets", "audios", "output.wav"),
+                        value=data_path("assets", "audios", "output.wav"),
                         interactive=True,
                     )
                 export_format = gr.Dropdown(
