@@ -180,6 +180,7 @@ impl Extract {
         embedder: &Path,
         files: &[PathBuf],
         next: &AtomicUsize,
+        progress: &crate::progress::Progress,
         stage: &Path,
     ) -> Result<()> {
         let _guard = tch::no_grad_guard();
@@ -210,9 +211,7 @@ impl Extract {
             Tensor::from_slice(&pitch::coarse(&hz)).write_npy(coarse)?;
             Tensor::from_slice(&hz).write_npy(fine)?;
             hidden.write_npy(feat)?;
-            if i.is_multiple_of(20) || i + 1 == files.len() {
-                eprintln!("Extracted {}/{} on {device:?}", i + 1, files.len());
-            }
+            progress.inc();
         }
         Ok(())
     }
@@ -246,8 +245,10 @@ impl Extract {
         let embedder =
             resources::embedder(&self.embedder_model, self.embedder_model_custom.as_deref())?;
         let next = AtomicUsize::new(0);
+        let progress =
+            crate::progress::Progress::new(format!("Extracting {devices:?}"), inputs.len());
         std::thread::scope(|scope| -> Result<()> {
-            let worker = |d| self.worker(d, &embedder, &inputs, &next, stage.path());
+            let worker = |d| self.worker(d, &embedder, &inputs, &next, &progress, stage.path());
             let workers: Vec<_> = devices
                 .iter()
                 .map(|d| scope.spawn(move || worker(*d)))

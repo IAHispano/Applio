@@ -216,12 +216,14 @@ impl Preprocess {
             sources.len(),
             pool.current_num_threads()
         );
+        let progress = crate::progress::Progress::new("Preprocessing", sources.len());
         let (samples, slices) = pool.install(|| {
             sources
                 .par_iter()
                 .enumerate()
                 .map(|(i, (path, sid))| {
                     self.process(path, i, *sid, &dest)
+                        .inspect(|_| progress.inc())
                         .with_context(|| format!("preprocessing {}", path.display()))
                 })
                 .try_reduce(|| (0, 0), |(x, a), (y, b)| Ok((x + y, a + b)))

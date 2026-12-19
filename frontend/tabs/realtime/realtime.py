@@ -63,15 +63,15 @@ def save_realtime_settings(
         if input_device is not None:
             config["realtime"][
                 "client_input_device" if client_mode else "input_device"
-            ] = (input_device or "")
+            ] = input_device or ""
         if output_device is not None:
             config["realtime"][
                 "client_output_device" if client_mode else "output_device"
-            ] = (output_device or "")
+            ] = output_device or ""
         if monitor_device is not None:
             config["realtime"][
                 "client_monitor_device" if client_mode else "monitor_device"
-            ] = (monitor_device or "")
+            ] = monitor_device or ""
         if model_file is not None:
             config["realtime"]["model_file"] = model_file or ""
         if index_file is not None:
@@ -251,7 +251,7 @@ def start_realtime(
 
     _cleanup_realtime()
 
-    print(f"Starting Realtime...")
+    print("Starting Realtime...")
     yield i18n("Starting Realtime..."), interactive_false, interactive_visible
 
     sid = int(sid) if sid is not None else 0
@@ -290,7 +290,7 @@ def start_realtime(
         )
     except (KeyError, ValueError, IndexError):
         _cleanup_realtime()
-        print(f"Error: incorrectly formatted audio device.")
+        print("Error: incorrectly formatted audio device.")
         yield (
             i18n("Incorrectly formatted audio device. Stopping."),
             interactive_true,
@@ -349,7 +349,9 @@ def start_realtime(
         "output_monitor_id": output_monitor_id,
         "asio_input_channel": int(input_asio_channels or 0) if asio_enabled else -1,
         "asio_output_channel": int(output_asio_channels or 0) if asio_enabled else -1,
-        "asio_output_monitor_channel": int(monitor_asio_channels or 0) if asio_enabled else -1,
+        "asio_output_monitor_channel": int(monitor_asio_channels or 0)
+        if asio_enabled
+        else -1,
         "asio_output_stereo": asio_output_stereo,
     }
     worker = None
@@ -360,7 +362,9 @@ def start_realtime(
         worker.request("open", params=callbacks_kwargs, devices=devices)
         while audio_manager is worker:
             if worker.process.poll() is not None:
-                raise RuntimeError("The audio worker exited. Check the terminal for details.")
+                raise RuntimeError(
+                    "The audio worker exited. Check the terminal for details."
+                )
             yield (
                 i18n("Latency: {:.2f} ms | Volume: {:.2f} dB").format(
                     worker.latency, worker.volume
@@ -412,11 +416,11 @@ def get_audio_devices_formatted():
         )
 
         input_device_list = {
-            f"{input_sorted.index(d)+1}: {d.name} ({d.host_api})": d.index
+            f"{input_sorted.index(d) + 1}: {d.name} ({d.host_api})": d.index
             for d in input_sorted
         }
         output_device_list = {
-            f"{output_sorted.index(d)+1}: {d.name} ({d.host_api})": d.index
+            f"{output_sorted.index(d) + 1}: {d.name} ({d.host_api})": d.index
             for d in output_sorted
         }
 
@@ -481,7 +485,9 @@ def soundfile_record_audio(
         return "Start", None
     if record_button == "Start":
         worker.request(
-            "record_start", record_audio_path=record_audio_path, export_format=export_format
+            "record_start",
+            record_audio_path=record_audio_path,
+            export_format=export_format,
         )
         gr.Info(i18n("Start recording..."))
         return "Stop", None
@@ -496,8 +502,9 @@ def realtime_tab():
 
     if not client_mode:
         input_devices, output_devices = get_audio_devices_formatted()
-        input_devices, output_devices = list(input_devices.keys()), list(
-            output_devices.keys()
+        input_devices, output_devices = (
+            list(input_devices.keys()),
+            list(output_devices.keys()),
         )
     else:
         input_devices = (
@@ -513,7 +520,7 @@ def realtime_tab():
 
     # Load saved settings
 
-    with gr.Blocks() as ui:
+    with gr.Blocks():
         with step_card(
             1,
             "Audio Devices",
@@ -979,7 +986,12 @@ def realtime_tab():
             )
             with gr.Row():
                 start_button = gr.Button(i18n("Start"), variant="primary")
-                stop_button = gr.Button(i18n("Stop"), interactive=False, visible=False, elem_id="realtime-stop-button")
+                stop_button = gr.Button(
+                    i18n("Stop"),
+                    interactive=False,
+                    visible=False,
+                    elem_id="realtime-stop-button",
+                )
             latency_info = gr.Label(
                 label=i18n("Status"),
                 value=i18n("Realtime not started."),
@@ -1046,8 +1058,9 @@ def realtime_tab():
 
         def refresh_devices():
             input_choices, output_choices = get_audio_devices_formatted()
-            input_choices, output_choices = list(input_choices.keys()), list(
-                output_choices.keys()
+            input_choices, output_choices = (
+                list(input_choices.keys()),
+                list(output_choices.keys()),
             )
             return (
                 gr.update(choices=input_choices),
@@ -1433,8 +1446,9 @@ def realtime_tab():
                 new_names = get_files("model")
                 new_indexes = sorted(get_files("index"))
                 input_choices, output_choices = get_audio_devices_formatted()
-                input_choices, output_choices = list(input_choices.keys()), list(
-                    output_choices.keys()
+                input_choices, output_choices = (
+                    list(input_choices.keys()),
+                    list(output_choices.keys()),
                 )
                 return (
                     gr.update(
@@ -1633,12 +1647,16 @@ def realtime_tab():
             chunk_size.change(
                 fn=None,
                 js="(ms) => window.ChangeConfig(Math.round(ms * 48), 'block_frame')",
-                inputs=[chunk_size], outputs=[],
+                inputs=[chunk_size],
+                outputs=[],
             )
         sid.change(
             fn=None if client_mode else lambda value: change_config(value, "sid"),
-            js="(value) => window.ChangeConfig(value ?? 0, 'sid')" if client_mode else None,
-            inputs=[sid], outputs=[],
+            js="(value) => window.ChangeConfig(value ?? 0, 'sid')"
+            if client_mode
+            else None,
+            inputs=[sid],
+            outputs=[],
         )
 
         pitch.change(

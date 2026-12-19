@@ -1,6 +1,7 @@
 """Python client for Applio’s Rust CLI and persistent workers."""
 
 import atexit
+import codecs
 from collections import deque
 from functools import lru_cache
 from importlib.metadata import PackageNotFoundError, distribution
@@ -18,7 +19,9 @@ import sysconfig
 import threading
 
 _PACKAGE = Path(__file__).resolve().parent
-_SOURCE = _PACKAGE.parent.parent if _PACKAGE.parent.name == "frontend" else _PACKAGE.parent
+_SOURCE = (
+    _PACKAGE.parent.parent if _PACKAGE.parent.name == "frontend" else _PACKAGE.parent
+)
 ROOT = _SOURCE if (_SOURCE / "assets/config_template.json").is_file() else Path.cwd()
 EXE = "applio.exe" if os.name == "nt" else "applio"
 
@@ -29,10 +32,12 @@ def binary():
     if (_PACKAGE / EXE).is_file():
         return str(_PACKAGE / EXE)
     target = Path(os.environ.get("CARGO_TARGET_DIR", _SOURCE / "target"))
-    builds = [target / profile / EXE for profile in ("release", "debug")]
-    existing = [path for path in builds if path.is_file()]
-    if existing:
-        return str(max(existing, key=lambda p: p.stat().st_mtime_ns))
+    # Running cargo test also builds a debug executable. Keep the optimized
+    # engine selected unless a developer explicitly sets APPLIO_BIN.
+    for profile in ("release", "debug"):
+        candidate = target / profile / EXE
+        if candidate.is_file():
+            return str(candidate.resolve())
     bundled = ROOT / "bin" / EXE
     if bundled.is_file():
         return str(bundled)
@@ -92,9 +97,12 @@ def launch_cli(*args):
 
 
 def _spawn(*args):
+    env = environment()
+    if sys.stderr.isatty():
+        env.setdefault("APPLIO_PROGRESS", "always")
     return subprocess.Popen(
         [binary(), *args],
-        env=environment(),
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -110,10 +118,25 @@ def _stderr(process):
     tail = deque(maxlen=6)
 
     def forward():
+        # TextIOWrapper translates each carriage return to a newline. Forward
+        # chunks immediately so both the console and Gradio see in-place bars.
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        pending = ""
         with process.stderr:
-            for line in process.stderr:
-                tail.append(line)
-                print(line, end="", file=sys.stderr, flush=True)
+            while True:
+                chunk = process.stderr.buffer.read1(8192)
+                text = decoder.decode(chunk, final=not chunk)
+                if text:
+                    sys.stderr.write(text)
+                    sys.stderr.flush()
+                    lines = (pending + text).split("\n")
+                    pending = lines.pop().split("\r")[-1]
+                    for line in lines:
+                        tail.append(line.rstrip("\r").split("\r")[-1] + "\n")
+                if not chunk:
+                    if pending:
+                        tail.append(pending)
+                    break
 
     thread = threading.Thread(target=forward, daemon=True)
     thread.start()

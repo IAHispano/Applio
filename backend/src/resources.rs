@@ -101,6 +101,7 @@ fn transfer(agent: &ureq::Agent, url: &str, path: &Path, checksum: Option<&str>)
     let mut reader = response.body_mut().as_reader();
     let mut bytes = [0u8; 65536];
     let mut received = offset;
+    let progress = (total > offset).then(|| crate::progress::Progress::download(total, offset));
     loop {
         let n = reader.read(&mut bytes)?;
         if n == 0 {
@@ -109,6 +110,9 @@ fn transfer(agent: &ureq::Agent, url: &str, path: &Path, checksum: Option<&str>)
         received += n as u64;
         ensure!(received <= 8 << 30, "file exceeds 8 GiB");
         out.write_all(&bytes[..n])?;
+        if let Some(p) = &progress {
+            p.advance(n as u64, format_args!(""));
+        }
     }
     ensure!(
         received > 0 && (len == 0 || received - offset == len) && (total == 0 || received == total),

@@ -19,7 +19,10 @@ from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_header
 from frontend.callbacks import run_batch_infer_script, run_infer_script
 from frontend.applio_engine import format_title, get_speakers_id
-from frontend.tabs.settings.sections.filter import get_filter_trigger, load_config_filter
+from frontend.tabs.settings.sections.filter import (
+    get_filter_trigger,
+    load_config_filter,
+)
 from frontend.tabs.settings.sections.restart import stop_infer
 
 i18n = I18nAuto()

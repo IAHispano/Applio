@@ -234,10 +234,11 @@ impl Stream {
             "expected {} finite mono samples",
             cfg.block_frame
         );
-        let input = block
-            .iter()
-            .map(|x| x * cfg.input_audio_gain)
-            .collect::<Vec<_>>();
+        let input = if cfg.input_audio_gain == 1. {
+            std::borrow::Cow::Borrowed(block)
+        } else {
+            std::borrow::Cow::Owned(block.iter().map(|x| x * cfg.input_audio_gain).collect())
+        };
         let h = &mut self.history;
         let p = &self.converter.options;
         let mut x = h.down.process(&input);
@@ -249,7 +250,7 @@ impl Stream {
             && (volume < 10f32.powf(cfg.silent_threshold / 20.)
                 || h.vad.as_mut().is_some_and(|v| !v.active(&x, volume)));
         let audio = if cfg.pass_through {
-            input
+            input.into_owned()
         } else if silence {
             h.wave.fill(0.);
             h.pitch.fill(0.);
@@ -271,7 +272,9 @@ impl Stream {
                 rate,
                 self.converter.options.volume_envelope,
             );
-            let mut y = h.up.process(&y);
+            if rate != cfg.audio_sample_rate {
+                y = h.up.process(&y);
+            }
             for s in &mut y {
                 *s = s.clamp(-1., 1.);
             }

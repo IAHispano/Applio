@@ -17,11 +17,19 @@ case "$choice" in
     *) echo "Usage: $0 [run|install|tensorboard|cli] [arguments]" >&2; exit 2 ;;
 esac
 if [[ ! -x .venv/bin/python ]]; then
-    bash assets/scripts/install.sh
+    if [[ "$choice" == cli ]]; then
+        bash assets/scripts/install.sh --cli
+    else
+        bash assets/scripts/install.sh
+    fi
 fi
 source .venv/bin/activate
 case "$choice" in
     3|tensorboard) exec python core.py tensorboard "$@" ;;
     cli) exec python core.py "$@" ;;
-    *) exec python app.py --open "$@" ;;
+    *)
+        if ! python -c "import importlib.util,sys; sys.exit(importlib.util.find_spec('gradio') is None)"; then
+            bash assets/scripts/install.sh
+        fi
+        exec python app.py --open "$@" ;;
 esac

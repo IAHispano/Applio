@@ -4,7 +4,6 @@ import json
 import shutil
 import requests
 import gradio as gr
-import pandas as pd
 
 from concurrent.futures import ThreadPoolExecutor
 from tqdm import tqdm
@@ -19,6 +18,7 @@ from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_card
 
 i18n = I18nAuto()
+
 
 def save_drop_model(dropbox):
     if "pth" not in dropbox and "index" not in dropbox:

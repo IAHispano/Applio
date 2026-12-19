@@ -431,18 +431,20 @@ impl Converter {
         files.sort();
         ensure!(!files.is_empty(), "no audio files in {}", input.display());
         let mut done = Vec::new();
-        for (i, file) in files.iter().enumerate() {
+        let progress = crate::progress::Progress::new("Converting", files.len());
+        for file in &files {
             let stem = file.file_stem().unwrap_or_default().to_string_lossy();
             let dest = output.join(format!(
                 "{stem}_output.{}",
                 self.options.export_format.ext()
             ));
-            if dest.exists() {
-                eprintln!("Skipping {}", dest.display());
-                continue;
+            if !dest.exists() {
+                done.push(self.file(file, &dest)?);
             }
-            eprintln!("Converting {}/{}: {}", i + 1, files.len(), file.display());
-            done.push(self.file(file, &dest)?);
+            progress.inc();
+        }
+        if done.len() != files.len() {
+            eprintln!("Skipped {} existing outputs", files.len() - done.len());
         }
         Ok(done)
     }

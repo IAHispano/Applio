@@ -1,57 +1,56 @@
-name: Code Formatter
+name: Source checks
 
-on:
-  push:
-    branches:
-      - main
-    paths:
-      - '**/*.py'
-      - '**/*.ipynb'
-      - '.github/workflows/code_formatter.yml'
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: source-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  push_format:
+  format:
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install ruff==0.17.8
+      - run: ruff format --check --exclude '*.ipynb' .
+      - run: ruff check --select F --exclude '*.ipynb' .
+      - name: Check launcher syntax and notebook JSON
+        run: |
+          for script in run-applio.sh assets/scripts/*.sh; do bash -n "$script"; done
+          for notebook in assets/*.ipynb; do python -m json.tool "$notebook" >/dev/null; done
 
+  # Keep the existing formatter PR on main. Branch and PR checks stay read-only.
+  format-main:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          ref: ${{github.ref_name}}
-
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+          components: rustfmt
+      - uses: actions/setup-python@v5
         with:
-          python-version: ${{ matrix.python-version }}
-
-      - name: Install Black and autoflake
-        run: pip install "black[jupyter]" autoflake
-
-      - name: Run autoflake
-        run: autoflake --in-place --recursive .
-
-      - name: Run Black
-        run: black . --exclude=".*\.ipynb$"
-
-      - name: Commit Back
-        continue-on-error: true
-        id: commitback
-        run: |
-          git config --local user.email "github-actions[bot]@users.noreply.github.com"
-          git config --local user.name "github-actions[bot]"
-          git add --all
-          git commit -m "chore(format): run black on ${{github.ref_name}}"
-
-      - name: Create Pull Request
-        if: steps.commitback.outcome == 'success'
-        continue-on-error: true
-        uses: peter-evans/create-pull-request@v5
+          python-version: '3.12'
+      - run: python -m pip install ruff==0.17.8
+      - run: cargo fmt --all
+      - run: ruff format --exclude '*.ipynb' .
+      - uses: peter-evans/create-pull-request@v7
         with:
           delete-branch: true
-          body: "Automatically apply code formatter change"
-          title: "chore(format): run black on ${{github.ref_name}}"
-          commit-message: "chore(format): run black on ${{github.ref_name}}"
-          branch: formatter/${{github.ref_name}}
+          title: Apply Rust and Python formatting
+          body: Automated rustfmt and Ruff changes.
+          commit-message: "chore: format Rust and Python"
+          branch: formatter/main

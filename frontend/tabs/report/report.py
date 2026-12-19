@@ -14,7 +14,9 @@ i18n = I18nAuto()
 
 recorder_js_path = os.path.join(now_dir, "frontend", "tabs", "report", "recorder.js")
 main_js_path = os.path.join(now_dir, "frontend", "tabs", "report", "main.js")
-record_button_js_path = os.path.join(now_dir, "frontend", "tabs", "report", "record_button.js")
+record_button_js_path = os.path.join(
+    now_dir, "frontend", "tabs", "report", "record_button.js"
+)
 
 recorder_js = pathlib.Path(recorder_js_path).read_text()
 main_js = pathlib.Path(main_js_path).read_text()
@@ -52,7 +54,8 @@ def report_tab():
             "4. Complete the provided issue template, ensuring to include details as needed, and utilize the assets section to upload the recorded file from the previous step."
         ),
     ]
-    components = [gr.Markdown(value=instruction) for instruction in instructions]
+    for instruction in instructions:
+        gr.Markdown(value=instruction)
 
     start_button = gr.Button(i18n("Record Screen"))
     video_component = gr.Video(interactive=False)

@@ -9,4 +9,4 @@ debug = 1
 debug = false
 
 [profile.release]
-debug = "line-tables-only"
+strip = "symbols"

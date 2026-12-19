@@ -105,7 +105,6 @@ def read_current_theme():
     """Read the current theme class from the configuration file."""
     try:
         config_data = read_json_file(config_file)
-        selected_file = config_data["theme"]["file"]
         class_name = config_data["theme"]["class"]
 
         return class_name if class_name else "ParityError/Interstellar"

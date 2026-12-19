@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import Iterable
-import gradio as gr
 
 # gr.themes.builder()
 from gradio.themes.base import Base

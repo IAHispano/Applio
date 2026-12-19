@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75", "wheel"]
+requires = ["setuptools>=77.0.3", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Native Applio voice conversion and training CLI and Python client"
 requires-python = ">=3.10"
 dependencies = ["torch==2.11.0", "onnxruntime>=1.22,<2"]
-license = {file = "LICENSE"}
+license = "MIT"
 
 [project.scripts]
 applio = "applio_engine.__main__:main"

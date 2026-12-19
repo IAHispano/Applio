@@ -185,31 +185,40 @@ impl Trainer {
             (self.hyper.train.seed as u64).wrapping_add(epoch as u64),
         );
         let mut avg = Loss::default();
-        let mut last = Instant::now();
+        let progress = crate::progress::Progress::new(format!("epoch={epoch}"), batches.len());
+        let mut reductions = 0;
         for (i, ids) in batches.iter().enumerate() {
+            let before = self.state.scaler.scale;
             let (d, dnorm) = self.update(Phase::Discriminator, ids, lr)?;
             let (mut loss, gnorm) = self.update(Phase::Generator, ids, lr)?;
+            if self.state.scaler.scale < before {
+                reductions += 1;
+            }
             loss.discriminator = d.discriminator;
             self.state.scaler.success(self.precision);
             self.state.step += 1;
             avg.add(loss, 1. / batches.len() as f64);
             let end = i + 1 == batches.len();
-            if end || last.elapsed().as_secs_f32() > 1. {
-                eprintln!(
-                    "epoch={epoch} | step={} | batch={}/{} | loss/g={:.4} | loss/d={:.4}",
+            progress.advance(
+                1,
+                format_args!(
+                    " step={} G={:.3} D={:.3}",
                     self.state.step,
-                    i + 1,
-                    batches.len(),
                     loss.total(),
                     loss.discriminator
-                );
-                last = Instant::now();
-            }
+                ),
+            );
             if end
                 || (self.state.step as usize).is_multiple_of(self.hyper.train.log_interval.max(1))
             {
                 events.scalars(self.state.step, loss, lr, gnorm, dnorm)?;
             }
+        }
+        if reductions > 0 {
+            eprintln!(
+                "FP16 loss scale adjusted on {reductions} batches, current scale {}",
+                self.state.scaler.scale
+            );
         }
         self.state.epoch = epoch;
         Ok(avg)

@@ -160,6 +160,7 @@ fn run(root: &Path, args: &[&str]) -> Result<Value> {
         .env("APPLIO_LOGS_DIR", root.join("logs"))
         .env("APPLIO_CONFIG_FILE", root.join("test.json"))
         .env("APPLIO_OFFLINE", "1")
+        .env("APPLIO_PROGRESS", "always")
         .env("OMP_NUM_THREADS", "2")
         .env("MKL_NUM_THREADS", "2")
         .args(["--device", "cpu", "--json", "--seed", "14"])
@@ -170,6 +171,10 @@ fn run(root: &Path, args: &[&str]) -> Result<Value> {
         "{args:?} failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    if matches!(args[0], "preprocess" | "extract" | "train") {
+        let log = String::from_utf8_lossy(&out.stderr);
+        assert!(log.contains("100%|") && log.contains("1/1"), "{log}");
+    }
     let mut result: Value = serde_json::from_slice(&out.stdout).with_context(|| {
         format!(
             "unexpected stdout: {}",

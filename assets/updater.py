@@ -81,7 +81,11 @@ def file_mode(name):
         return "replace"
     if lower[0] in DATA_ROOTS or "__pycache__" in lower:
         return None
-    if lower[:4] == ("frontend", "tabs", "plugins", "installed") or lower[:3] == ("tabs", "plugins", "installed"):
+    if lower[:4] == ("frontend", "tabs", "plugins", "installed") or lower[:3] == (
+        "tabs",
+        "plugins",
+        "installed",
+    ):
         return None
     if lower[0] == "assets":
         if len(parts) < 2:

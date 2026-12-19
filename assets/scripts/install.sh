@@ -10,6 +10,12 @@ require_tool() {
     fi
 }
 
+requirements=requirements.txt
+case "${1:-}" in
+    --cli) requirements=requirements-engine.txt ;;
+    "") ;;
+    *) echo "Usage: ./run-applio.sh install [--cli]" >&2; exit 2 ;;
+esac
 require_tool cargo "Install stable Rust 1.92 or newer from https://rustup.rs/"
 require_tool c++ "Install your system's C++ compiler and standard library headers."
 require_tool ffmpeg "Install FFmpeg using your system package manager."
@@ -39,7 +45,10 @@ pip_flags=()
 if [[ "$(uname -s)" != Darwin ]]; then
     pip_flags+=(--torch-backend "${UV_TORCH_BACKEND:-auto}")
 fi
-uv pip install --python .venv/bin/python -r requirements.txt "${pip_flags[@]}"
+uv pip install --python .venv/bin/python -r "$requirements" "${pip_flags[@]}"
 cargo build --release --locked "${build_flags[@]}"
 "${CARGO_TARGET_DIR:-target}/release/applio" --version
-echo 'Run ./run-applio.sh for Gradio or ./target/release/applio --help for the CLI.'
+if [[ "$requirements" == requirements.txt ]]; then
+    echo 'Start Gradio with ./run-applio.sh run'
+fi
+echo 'Run ./run-applio.sh cli --help for the CLI.'

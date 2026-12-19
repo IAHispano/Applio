@@ -29,7 +29,6 @@ impl Scaler {
         );
         self.scale *= 0.5;
         self.successes = 0;
-        eprintln!("Retrying with loss scale {}", self.scale);
         Ok(())
     }
     pub fn success(&mut self, precision: Precision) {

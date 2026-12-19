@@ -21,7 +21,9 @@ if not exist "%ENV_DIR%\python.exe" (
 call "%CONDA_DIR%\condabin\conda.bat" activate "%ENV_DIR%" || goto :error
 python -m pip install uv || goto :error
 if not defined UV_TORCH_BACKEND set "UV_TORCH_BACKEND=auto"
-uv pip install --python "%ENV_DIR%\python.exe" -r requirements.txt || goto :error
+set "REQUIREMENTS=requirements.txt"
+if /i "%~1"=="--cli" set "REQUIREMENTS=requirements-engine.txt"
+uv pip install --python "%ENV_DIR%\python.exe" -r "%REQUIREMENTS%" || goto :error
 set "PATH=%ENV_DIR%\Lib\site-packages\torch\lib;%PATH%"
 set "CARGO_FLAGS="
 if "%APPLIO_HEADLESS%"=="1" set "CARGO_FLAGS=--no-default-features"
@@ -29,7 +31,7 @@ if "%APPLIO_ASIO%"=="1" set "CARGO_FLAGS=--features asio"
 cargo build --release --locked %CARGO_FLAGS% || goto :error
 if not defined CARGO_TARGET_DIR set "CARGO_TARGET_DIR=target"
 "%CARGO_TARGET_DIR%\release\applio.exe" --version || goto :error
-echo Applio installed. Start the interface with run-applio.bat.
+echo Applio installed. Run run-applio.bat cli --help for CLI options.
 if not defined CI pause
 exit /b 0
 

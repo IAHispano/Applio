@@ -41,7 +41,12 @@ class GenerateFilelistEncodingTest(unittest.TestCase):
 
             builtins.open = ansi_open
             try:
-                call("filelist", model_path=model_path, sample_rate=40000, include_mutes=0)
+                call(
+                    "filelist",
+                    model_path=model_path,
+                    sample_rate=40000,
+                    include_mutes=0,
+                )
             finally:
                 builtins.open = real_open
 

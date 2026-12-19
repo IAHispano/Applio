@@ -28,6 +28,7 @@ if not os.path.exists(CONFIG_PATH):
     shutil.copy(CONFIG_TEMPLATE_PATH, CONFIG_PATH)
 
 from frontend.applio_engine import get_logs_dir
+
 os.makedirs(get_logs_dir(), exist_ok=True)
 
 import argparse
@@ -113,6 +114,7 @@ def build_ui():
     # installation can start and inspect its settings without a network.
     if sys.platform == "win32" and not os.getenv("APPLIO_OFFLINE"):
         from frontend.callbacks import run_prerequisites_script
+
         run_prerequisites_script(pretraineds_hifigan=False, models=False, exe=True)
 
     # Initialize i18n
@@ -127,7 +129,6 @@ def build_ui():
         from frontend.discord_presence import RPCManager
 
         RPCManager.start_presence()
-
 
     # Load theme
     import frontend.themes.loadThemes as loadThemes
@@ -150,7 +151,9 @@ def build_ui():
                     (
                         "() => {\n"
                         + pathlib.Path(
-                            os.path.join(now_dir, "frontend", "tabs", "realtime", "main.js")
+                            os.path.join(
+                                now_dir, "frontend", "tabs", "realtime", "main.js"
+                            )
                         ).read_text()
                         + "\n}"
                     )

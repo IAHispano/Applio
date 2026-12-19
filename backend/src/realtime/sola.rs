@@ -14,26 +14,51 @@ pub struct Sola {
     fft: Arc<dyn Fft<f64>>,
     ifft: Arc<dyn Fft<f64>>,
     search: usize,
+    // Correlation and phase alignment run sequentially on each device block.
+    a: Vec<C>,
+    b: Vec<C>,
+    scratch: Vec<C>,
+    delta: Vec<f64>,
+    phase: Vec<f64>,
+    powers: Vec<f64>,
+    window: Vec<f64>,
 }
 impl Sola {
     pub fn new(size: usize, search: usize) -> Self {
         let mut plan = FftPlanner::<f64>::new();
         let n = (size + search).next_power_of_two();
+        let fade: Vec<_> = (0..size)
+            .map(|i| {
+                (0.5 * PI * i as f64 / (size - 1).max(1) as f64)
+                    .sin()
+                    .powi(2)
+            })
+            .collect();
+        let correlation = plan.plan_fft_forward(n);
+        let inverse = plan.plan_fft_inverse(n);
+        let fft = plan.plan_fft_forward(size);
+        let ifft = plan.plan_fft_inverse(size);
+        let scratch = [&correlation, &inverse, &fft, &ifft]
+            .into_iter()
+            .map(|f| f.get_inplace_scratch_len())
+            .max()
+            .unwrap();
         Self {
             tail: vec![0.; size],
             remaining: 0,
             search,
-            fade: (0..size)
-                .map(|i| {
-                    (0.5 * PI * i as f64 / (size - 1).max(1) as f64)
-                        .sin()
-                        .powi(2)
-                })
-                .collect(),
-            correlation: plan.plan_fft_forward(n),
-            inverse: plan.plan_fft_inverse(n),
-            fft: plan.plan_fft_forward(size),
-            ifft: plan.plan_fft_inverse(size),
+            window: fade.iter().map(|&f| (f * (1. - f)).sqrt()).collect(),
+            fade,
+            correlation,
+            inverse,
+            fft,
+            ifft,
+            a: vec![C::default(); n],
+            b: vec![C::default(); n],
+            scratch: vec![C::default(); scratch],
+            delta: vec![0.; size / 2 + 1],
+            phase: vec![0.; size],
+            powers: vec![1.; size],
         }
     }
     pub fn reset(&mut self) {
@@ -53,23 +78,23 @@ impl Sola {
         }
         y
     }
-    fn offset(&self, x: &[f32]) -> usize {
-        let n = self.correlation.len();
+    fn offset(&mut self, x: &[f32]) -> usize {
         let len = self.tail.len();
-        let mut a = vec![C::default(); n];
-        let mut b = a.clone();
+        let (a, b) = (&mut self.a, &mut self.b);
+        a.fill(C::default());
+        b.fill(C::default());
         for (z, &s) in a.iter_mut().zip(&self.tail) {
             z.re = s.into();
         }
         for (z, &s) in b.iter_mut().zip(&x[..len + self.search]) {
             z.re = s.into();
         }
-        self.correlation.process(&mut a);
-        self.correlation.process(&mut b);
-        for (dot, v) in a.iter_mut().zip(b) {
+        self.correlation.process_with_scratch(a, &mut self.scratch);
+        self.correlation.process_with_scratch(b, &mut self.scratch);
+        for (dot, v) in a.iter_mut().zip(b.iter()) {
             *dot = dot.conj() * v;
         }
-        self.inverse.process(&mut a);
+        self.inverse.process_with_scratch(a, &mut self.scratch);
         let power = |s: f32| f64::from(s).powi(2);
         let mut energy = x[..len].iter().copied().map(power).sum::<f64>();
         let (mut best, mut position) = (f64::NEG_INFINITY, 0);
@@ -89,18 +114,16 @@ impl Sola {
     /// Interpolate each frequency bin's shortest phase arc. Expanding
     /// exp(i*delta*(t-1/2)) about the middle of the fade bounds the argument
     /// by pi/2. Thirteen inverse FFTs replace a quadratic sinusoid matrix.
-    fn phase_blend(&self, x: &mut [f32]) {
+    fn phase_blend(&mut self, x: &mut [f32]) {
         let n = x.len();
-        let mut a = Vec::with_capacity(n);
-        let mut b = Vec::with_capacity(n);
-        let window = |i: usize| (self.fade[i] * (1. - self.fade[i])).sqrt();
+        let (a, b) = (&mut self.a[..n], &mut self.b[..n]);
         for (i, &sample) in x.iter().enumerate() {
-            a.push(C::new(self.tail[i] as f64 * window(i), 0.));
-            b.push(C::new(sample as f64 * window(i), 0.));
+            a[i] = C::new(self.tail[i] as f64 * self.window[i], 0.);
+            b[i] = C::new(sample as f64 * self.window[i], 0.);
         }
-        self.fft.process(&mut a);
-        self.fft.process(&mut b);
-        let mut delta = vec![0.; n / 2 + 1];
+        self.fft.process_with_scratch(a, &mut self.scratch);
+        self.fft.process_with_scratch(b, &mut self.scratch);
+        let delta = &mut self.delta;
         for i in 0..=n / 2 {
             let shift = b[i].arg() - a[i].arg();
             delta[i] = shift - TAU * (shift / TAU + 0.5).floor();
@@ -111,16 +134,17 @@ impl Sola {
             );
         }
         a[n / 2 + 1..].fill(C::default());
-        let mut phase = vec![0.; n];
-        let mut powers = vec![1.; n];
+        let (phase, powers) = (&mut self.phase, &mut self.powers);
+        phase.fill(0.);
+        powers.fill(1.);
         for k in 0..=12 {
-            b.copy_from_slice(&a);
-            self.ifft.process(&mut b);
+            b.copy_from_slice(a);
+            self.ifft.process_with_scratch(b, &mut self.scratch);
             for j in 0..n {
                 phase[j] += b[j].re * powers[j];
                 powers[j] *= j as f64 / n as f64 - 0.5;
             }
-            for (v, &d) in a.iter_mut().zip(&delta) {
+            for (v, &d) in a.iter_mut().zip(delta.iter()) {
                 *v *= C::new(0., d / (k + 1) as f64);
             }
         }
@@ -128,7 +152,7 @@ impl Sola {
             let f = self.fade[i];
             x[i] = (self.tail[i] as f64 * (1. - f).powi(2)
                 + x[i] as f64 * f * f
-                + window(i) * phase[i] / n as f64) as f32;
+                + self.window[i] * phase[i] / n as f64) as f32;
         }
     }
 
@@ -141,7 +165,7 @@ impl Sola {
         }
         let onset = self.tail.iter().all(|&s| s == 0.);
         let offset = if onset { 0 } else { self.offset(&x) };
-        let x = &mut x[offset..];
+        x.copy_within(offset..offset + n + block, 0);
         if phase {
             self.phase_blend(&mut x[..n]);
         } else if onset {
@@ -167,7 +191,8 @@ impl Sola {
         }
         self.tail.copy_from_slice(&x[block..block + n]);
         self.remaining = n;
-        x[..block].to_vec()
+        x.truncate(block);
+        x
     }
 }
 

@@ -18,7 +18,7 @@ if [[ -z "$wheel" ]]; then
     if ! command -v cargo >/dev/null; then
         curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
     fi
-    uv pip install --python .venv/bin/python 'setuptools>=75' wheel
+    uv pip install --python .venv/bin/python 'setuptools>=77.0.3' wheel
     export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
     export APPLIO_HEADLESS=1
     uv build --wheel --no-build-isolation

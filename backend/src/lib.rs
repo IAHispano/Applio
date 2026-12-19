@@ -12,6 +12,7 @@ pub mod model;
 pub mod model_tools;
 pub mod onnx;
 pub mod pitch;
+mod progress;
 pub mod realtime;
 pub mod resources;
 pub mod runtime;

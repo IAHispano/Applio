@@ -31,6 +31,10 @@ set "PATH=%CD%\env;%CD%\env\Scripts;%CD%\env\Library\bin;%CD%\env\Lib\site-packa
 if /i "%choice%"=="3" goto tensorboard
 if /i "%choice%"=="tensorboard" goto tensorboard
 if /i "%choice%"=="cli" goto cli
+if not exist "env\Lib\site-packages\gradio" (
+    echo Run run-applio.bat install to add Gradio.
+    exit /b 1
+)
 if /i "%choice%"=="run" goto explicit
 if /i "%choice%"=="1" goto explicit
 env\python.exe app.py --open %*
@@ -39,13 +43,13 @@ exit /b %errorlevel%
 env\python.exe app.py --open %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %errorlevel%
 :install
-call "assets\scripts\install.bat"
+call "assets\scripts\install.bat" "%~2"
 exit /b %errorlevel%
 :tensorboard
 env\python.exe core.py tensorboard %2 %3 %4 %5 %6 %7 %8 %9
 exit /b %errorlevel%
 :cli
-env\python.exe -c "import sys,applio_engine as a; a.launch_cli(*sys.argv[2:])" %*
+env\python.exe -c "import sys,frontend.applio_engine as a; a.launch_cli(*sys.argv[2:])" %*
 exit /b %errorlevel%
 :update
 call "run-updater.bat"

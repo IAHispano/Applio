@@ -23,21 +23,89 @@
 <p align="center">
   <a href="https://github.com/IAHispano/Applio-Plugins" target="_blank">🛒 Plugins</a>
   •
-  <a href="https://huggingface.co/IAHispano/Applio/tree/main/Compiled" target="_blank">📦 Compiled</a>
+  <a href="https://huggingface.co/IAHispano/Applio/tree/main/Compiled" target="_blank">📦 Stable releases</a>
   •
   <a href="https://applio.org/playground" target="_blank">🎮 Playground</a>
   •
-  <a href="https://colab.research.google.com/github/iahispano/applio/blob/main/assets/Applio.ipynb" target="_blank">🔎 Google Colab (UI)</a>
+  <a href="https://colab.research.google.com/github/iahispano/applio/blob/exp/rust/assets/Applio.ipynb" target="_blank">🔎 Google Colab (UI)</a>
   •
-  <a href="https://colab.research.google.com/github/iahispano/applio/blob/main/assets/Applio_NoUI.ipynb" target="_blank">🔎 Google Colab (No UI)</a>
+  <a href="https://colab.research.google.com/github/iahispano/applio/blob/exp/rust/assets/Applio_NoUI.ipynb" target="_blank">🔎 Google Colab (No UI)</a>
 </p>
 
-> [!NOTE]  
-> Applio will no longer receive frequent updates. Going forward, development will focus mainly on security patches, dependency updates, and occasional feature improvements. This is because the project is already stable and mature with limited room for further improvements.
+## Rust preview
 
-## Introduction
+This branch runs voice conversion, training and realtime audio in Rust. Gradio talks to the same executable as the CLI. The engine links to LibTorch from the PyTorch wheel and uses ONNX Runtime for ONNX models and SWIFT. Models download on first use.
 
-Applio is a powerful voice conversion tool focused on simplicity, quality, and performance. Whether you're an artist, developer, or researcher, Applio offers a straightforward platform for high-quality voice transformations. Its flexible design allows for customization through plugins and configurations, catering to a wide range of projects.
+### Install from source
+
+Use Rust 1.92 or newer, a C++ toolchain, FFmpeg and [uv](https://docs.astral.sh/uv/). Linux builds need pkg-config and Fontconfig headers, plus ALSA headers for local audio devices. For Debian or Ubuntu, install them with `sudo apt install build-essential pkg-config libfontconfig1-dev libasound2-dev ffmpeg`. On Windows use the MSVC Rust toolchain and Visual Studio C++ Build Tools. The Windows installer manages Miniconda and uv.
+
+| Task | Linux or macOS | Windows |
+| --- | --- | --- |
+| Install Gradio and the engine | `./run-applio.sh install` | `run-applio.bat install` |
+| Install just the engine and CLI | `./run-applio.sh install --cli` | `run-applio.bat install --cli` |
+| Open Gradio | `./run-applio.sh run` | `run-applio.bat run` |
+| Check detected devices | `./run-applio.sh cli system-info` | `run-applio.bat cli system-info` |
+| Show CLI options | `./run-applio.sh cli --help` | `run-applio.bat cli --help` |
+| Open TensorBoard after a full install | `./run-applio.sh tensorboard` | `run-applio.bat tensorboard` |
+
+For a CPU-only machine without local audio devices, run `UV_TORCH_BACKEND=cpu APPLIO_HEADLESS=1 ./run-applio.sh install --cli`. This still supports file conversion, training and streaming audio over pipes. A fresh Linux CPU environment installed 15 Python packages for the CLI and 68 with Gradio. The PyTorch runtime accounts for much of the installation size. Run the full installer later to add the UI.
+
+Keep existing voices and indexes together under `logs/<voice>/`. The engine stores shared predictors, embedders and pretrained weights in `models/`. Set `APPLIO_OFFLINE=1` to require local assets. Terminal progress updates in place, while `--json` keeps stdout machine-readable. Set `APPLIO_PROGRESS=never` for plain summaries or `always` for bars in a captured terminal.
+
+### Python client and notebooks
+
+To build the headless platform wheel locally, activate the installed environment, then run the following commands. Install the wheel in a compatible environment with the same PyTorch version and backend.
+
+```sh
+uv pip install 'setuptools>=77.0.3' wheel
+uv build --wheel --no-build-isolation
+uv pip install --no-deps dist/applio_engine-*.whl
+applio system-info
+```
+
+```python
+from applio_engine import call
+
+print(call("system-info")["result"])
+```
+
+The [Gradio notebook](assets/Applio.ipynb) and [CLI notebook](assets/Applio_NoUI.ipynb) accept an engine wheel or build one from this branch. Their installer has been tested locally. Hosted Colab validation is pending.
+
+## Performance and compatibility
+
+The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu130 and the Rust release build. Both trainers used the same 64 clips of 2.4 seconds each from speaker p225, the same extracted features, and a pretrained 48 kHz HiFi-GAN. Each ran five BF16 epochs with batch size two (160 steps). Timings for the first four stages include process startup. Downloads were disabled.
+
+| Task | Rust | Python at `f6d1a02` |
+| --- | ---: | ---: |
+| Preprocessing | 1.13 s | 1.00 s |
+| Pitch and feature extraction | 2.40 s | 10.43 s |
+| Index generation | 0.62 s | 0.99 s |
+| Training and checkpoint save | 38.43 s | 44.21 s |
+| First conversion including worker startup | 0.943 s | 4.983 s |
+| Median subsequent conversion | 0.129 s | 0.927 s |
+| Realtime, median / p95 per 100 ms block | 21.6 / 23.7 ms | 30.7 / 33.3 ms |
+| Realtime with CUDA graphs, median / p95 per 100 ms block | 16.8 / 18.3 ms | 17.5 / 18.7 ms |
+
+**File conversion.** The Rust worker processed 26.7× real time. The original Python worker reached 4.1× with its usual cleanup and 21.3× with the models kept in memory. Model reuse accounts for much of the difference. All three converted the same five held-out clips twice after warmup (37.42 seconds of input) using the Rust voice, RMVPE, ContentVec and 0.3 retrieval.
+
+**Realtime.** The table shows block processing with retrieval enabled after warmup. Each test used 187 blocks, 100 ms crossfade and 500 ms history. Timings exclude transport and audio devices. No blocks exceeded 100 ms across the eight runs with retrieval and graphs switched on and off.
+
+**Compatibility.** Both engines loaded each other's exported voices. Each trainer resumed the other's generator and discriminator from step 160 and reached step 192 with finite AdamW moments. On these clips, all 15,424 pitch labels and 7,616 ContentVec vectors matched. Continuous pitch differed by at most 0.0011 Hz. The largest waveform RMS difference across 12 seeded same-checkpoint comparisons was 0.000081 on a ±1 scale. This is a short compatibility test. Independently trained weights differ, and a listening test after a full training run is still needed.
+
+### Reproduce the comparison
+
+Build the release executable first. Then use a separate Python environment with the [original Applio dependencies](https://github.com/IAHispano/Applio/tree/f6d1a022940899db60174b05acac7970300cfdee). Set `APPLIO_PYTHON_SOURCE` to that checkout and make its `rvc/models` point to the same populated model directory as this checkout. The tests use CUDA device 0, ContentVec, RMVPE, FCPE, SWIFT and the 48 kHz HiFi-GAN pretrained pair. Supply at least 64 mono 48 kHz FLACs of 2.4 seconds or longer in `train/` and five held-out FLACs in `hold/` and use a new output directory for each run. Allow space for both sets of checkpoints and the two resumed runs.
+
+```sh
+export APPLIO_PYTHON_SOURCE=/path/to/python-applio
+python assets/tests/reference/benchmark.py /path/to/p225 .work/trial
+python assets/tests/reference/quality.py .work/trial
+python assets/tests/reference/streaming.py .work/trial --graphs
+python assets/tests/reference/resume.py .work/trial
+```
+
+Omit `--graphs` if `cli system-info` reports `cuda_graphs: false`. Graph replay is opt-in with `APPLIO_ENABLE_CUDA_GRAPHS=1` on supported Linux CUDA source builds.
 
 ## Terms of Use and Commercial Usage
 
@@ -54,38 +122,6 @@ However, if you choose to use this official version of Applio (as provided in th
 For commercial use, we recommend contacting us at [support@applio.org](mailto:support@applio.org) to ensure your usage aligns with ethical standards. All audio generated with Applio must comply with applicable copyright laws. If you find Applio helpful, consider supporting its development [through a donation](https://ko-fi.com/iahispano) or [on Patreon](https://www.patreon.com/iahispano).
 
 By using the official version of Applio, you accept full responsibility for complying with both the MIT license and our Terms of Use. Applio and its contributors are not liable for misuse. For full legal details, see the [Terms of Use](./TERMS_OF_USE.md).
-
-## Getting Started
-
-### 1. Installation
-
-Run the installation script based on your operating system:
-
-- **Windows:** Double-click `run-install.bat`.
-- **Linux/macOS:** Execute `run-install.sh`.
-
-### 2. Running Applio
-
-Start Applio using:
-
-- **Windows:** Double-click `run-applio.bat`.
-- **Linux/macOS:** Run `run-applio.sh`.
-
-This launches the Gradio interface in your default browser.
-
-For compiled Windows releases, close Applio and run `run-updater.bat` to install
-the latest release while preserving models, logs, audio, presets and settings.
-Older builds can add the updater once by extracting `ApplioUpdater.zip` from
-the GitHub release assets into their existing folder.
-
-### 3. Optional: TensorBoard Monitoring
-
-To monitor training or visualize data:
-
-- **Windows:** Run `run-tensorboard.bat`.
-- **Linux/macOS:** Run `run-tensorboard.sh`.
-
-For more detailed instructions, visit the [documentation](https://docs.applio.org).
 
 ## References
 

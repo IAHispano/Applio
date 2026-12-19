@@ -25,14 +25,15 @@ from frontend.tabs.inference.inference import (
     refresh_embedders_folders,
     update_filter_visibility,
 )
-from frontend.tabs.settings.sections.filter import get_filter_trigger, load_config_filter
+from frontend.tabs.settings.sections.filter import (
+    get_filter_trigger,
+    load_config_filter,
+)
 
 i18n = I18nAuto()
 
 
-with open(
-    os.path.join("assets", "tts_voices.json"), "r", encoding="utf-8"
-) as file:
+with open(os.path.join("assets", "tts_voices.json"), "r", encoding="utf-8") as file:
     tts_voices_data = json.load(file)
 
 
@@ -329,7 +330,7 @@ def tts_tab():
                     value=155.0,
                     interactive=True,
                 )
-                f0_file = gr.File(
+                gr.File(
                     label=i18n(
                         "The f0 curve represents the variations in the base frequency of a voice over time, showing how pitch rises and falls."
                     ),

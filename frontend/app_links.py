@@ -14,7 +14,7 @@ def guide_url(guide):
 
 
 def guide_markdown(guide, translate=lambda text: text):
-    return f'[{translate("User guide")}]({guide_url(guide)})'
+    return f"[{translate('User guide')}]({guide_url(guide)})"
 
 
 def resource_markdown(translate=lambda text: text):
