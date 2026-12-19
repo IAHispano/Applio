@@ -1,0 +1,229 @@
+//! Synchronous overlap-add on the output device's sample clock.
+use rustfft::{Fft, FftPlanner, num_complex::Complex64 as C};
+use std::{
+    f64::consts::{PI, TAU},
+    sync::Arc,
+};
+
+pub struct Sola {
+    tail: Vec<f32>,
+    remaining: usize,
+    fade: Vec<f64>,
+    correlation: Arc<dyn Fft<f64>>,
+    inverse: Arc<dyn Fft<f64>>,
+    fft: Arc<dyn Fft<f64>>,
+    ifft: Arc<dyn Fft<f64>>,
+    search: usize,
+}
+impl Sola {
+    pub fn new(size: usize, search: usize) -> Self {
+        let mut plan = FftPlanner::<f64>::new();
+        let n = (size + search).next_power_of_two();
+        Self {
+            tail: vec![0.; size],
+            remaining: 0,
+            search,
+            fade: (0..size)
+                .map(|i| {
+                    (0.5 * PI * i as f64 / (size - 1).max(1) as f64)
+                        .sin()
+                        .powi(2)
+                })
+                .collect(),
+            correlation: plan.plan_fft_forward(n),
+            inverse: plan.plan_fft_inverse(n),
+            fft: plan.plan_fft_forward(size),
+            ifft: plan.plan_fft_inverse(size),
+        }
+    }
+    pub fn reset(&mut self) {
+        self.tail.fill(0.);
+        self.remaining = 0;
+    }
+    pub fn silence(&mut self, block: usize) -> Vec<f32> {
+        let mut y = vec![0.; block];
+        let count = self.remaining.min(block);
+        let start = self.tail.len() - self.remaining;
+        for (i, s) in y[..count].iter_mut().enumerate() {
+            *s = self.tail[start + i] * (1. - self.fade[start + i]) as f32;
+        }
+        self.remaining -= count;
+        if self.remaining == 0 {
+            self.tail.fill(0.);
+        }
+        y
+    }
+    fn offset(&self, x: &[f32]) -> usize {
+        let n = self.correlation.len();
+        let len = self.tail.len();
+        let mut a = vec![C::default(); n];
+        let mut b = a.clone();
+        for (z, &s) in a.iter_mut().zip(&self.tail) {
+            z.re = s.into();
+        }
+        for (z, &s) in b.iter_mut().zip(&x[..len + self.search]) {
+            z.re = s.into();
+        }
+        self.correlation.process(&mut a);
+        self.correlation.process(&mut b);
+        for (dot, v) in a.iter_mut().zip(b) {
+            *dot = dot.conj() * v;
+        }
+        self.inverse.process(&mut a);
+        let power = |s: f32| f64::from(s).powi(2);
+        let mut energy = x[..len].iter().copied().map(power).sum::<f64>();
+        let (mut best, mut position) = (f64::NEG_INFINITY, 0);
+        for i in 0..=self.search {
+            let score = a[i].re / (energy.max(0.) + 1e-8).sqrt();
+            if score > best {
+                best = score;
+                position = i;
+            }
+            if i < self.search {
+                energy += power(x[i + len]) - power(x[i]);
+            }
+        }
+        position
+    }
+
+    /// Interpolate each frequency bin's shortest phase arc. Expanding
+    /// exp(i*delta*(t-1/2)) about the middle of the fade bounds the argument
+    /// by pi/2. Thirteen inverse FFTs replace a quadratic sinusoid matrix.
+    fn phase_blend(&self, x: &mut [f32]) {
+        let n = x.len();
+        let mut a = Vec::with_capacity(n);
+        let mut b = Vec::with_capacity(n);
+        let window = |i: usize| (self.fade[i] * (1. - self.fade[i])).sqrt();
+        for (i, &sample) in x.iter().enumerate() {
+            a.push(C::new(self.tail[i] as f64 * window(i), 0.));
+            b.push(C::new(sample as f64 * window(i), 0.));
+        }
+        self.fft.process(&mut a);
+        self.fft.process(&mut b);
+        let mut delta = vec![0.; n / 2 + 1];
+        for i in 0..=n / 2 {
+            let shift = b[i].arg() - a[i].arg();
+            delta[i] = shift - TAU * (shift / TAU + 0.5).floor();
+            let mult = if i == 0 || i * 2 == n { 1. } else { 2. };
+            a[i] = C::from_polar(
+                (a[i].norm() + b[i].norm()) * mult,
+                a[i].arg() + 0.5 * delta[i],
+            );
+        }
+        a[n / 2 + 1..].fill(C::default());
+        let mut phase = vec![0.; n];
+        let mut powers = vec![1.; n];
+        for k in 0..=12 {
+            b.copy_from_slice(&a);
+            self.ifft.process(&mut b);
+            for j in 0..n {
+                phase[j] += b[j].re * powers[j];
+                powers[j] *= j as f64 / n as f64 - 0.5;
+            }
+            for (v, &d) in a.iter_mut().zip(&delta) {
+                *v *= C::new(0., d / (k + 1) as f64);
+            }
+        }
+        for i in 0..n {
+            let f = self.fade[i];
+            x[i] = (self.tail[i] as f64 * (1. - f).powi(2)
+                + x[i] as f64 * f * f
+                + window(i) * phase[i] / n as f64) as f32;
+        }
+    }
+
+    pub fn process(&mut self, mut x: Vec<f32>, block: usize, phase: bool) -> Vec<f32> {
+        let n = self.tail.len();
+        let size = block + self.search + n;
+        x.resize(size, 0.);
+        if self.remaining != n {
+            self.reset();
+        }
+        let onset = self.tail.iter().all(|&s| s == 0.);
+        let offset = if onset { 0 } else { self.offset(&x) };
+        let x = &mut x[offset..];
+        if phase {
+            self.phase_blend(&mut x[..n]);
+        } else if onset {
+            let hop = (self.search / 3).max(1);
+            let peak = crate::audio::peak(&x[..block]);
+            let start = if peak > 1e-4 {
+                x[..block]
+                    .chunks(hop)
+                    .position(|v| crate::audio::peak(v) > peak * 0.1)
+                    .unwrap_or(0)
+                    * hop
+            } else {
+                0
+            };
+            x[..start].fill(0.);
+            for (s, &f) in x[start..block].iter_mut().zip(&self.fade) {
+                *s *= f as f32;
+            }
+        } else {
+            for (i, sample) in x.iter_mut().take(n).enumerate() {
+                *sample = *sample * self.fade[i] as f32 + self.tail[i] * (1. - self.fade[i]) as f32;
+            }
+        }
+        self.tail.copy_from_slice(&x[block..block + n]);
+        self.remaining = n;
+        x[..block].to_vec()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn align_and_drain() {
+        let mut s = Sola::new(481, 48);
+        s.tail = (0..481).map(|i| ((i * i) as f32 * 0.0032).sin()).collect();
+        let mut x = vec![0.; 529];
+        x[17..498].copy_from_slice(&s.tail);
+        assert_eq!(s.offset(&x), 17);
+        let mut same = s.tail.clone();
+        s.phase_blend(&mut same);
+        assert!(same.iter().zip(&s.tail).all(|(a, b)| (a - b).abs() < 2e-6));
+        s.remaining = 481;
+        for _ in 0..5 {
+            s.silence(100);
+        }
+        assert!(s.silence(100).iter().all(|&s| s == 0.));
+    }
+    #[test]
+    fn phase_matches_direct_sum() {
+        for n in [28, 39] {
+            let mut s = Sola::new(n, 3);
+            s.tail = (0..n).map(|i| (i as f32 * 0.53).sin()).collect();
+            let mut b = (0..n).map(|i| (i as f32 * 1.77).cos()).collect::<Vec<_>>();
+            let spec = |x: &[f32]| {
+                let mut z = x
+                    .iter()
+                    .zip(&s.fade)
+                    .map(|(&v, &f)| C::new(v as f64 * (f * (1. - f)).sqrt(), 0.))
+                    .collect::<Vec<_>>();
+                s.fft.process(&mut z);
+                z
+            };
+            let (fa, fb) = (spec(&s.tail), spec(&b));
+            let original = b.clone();
+            s.phase_blend(&mut b);
+            for i in 0..n {
+                let correction = (0..=n / 2)
+                    .map(|k| {
+                        let d = fb[k].arg() - fa[k].arg();
+                        let delta = d - TAU * (d / TAU + 0.5).floor();
+                        let mul = if k == 0 || k * 2 == n { 1. } else { 2. };
+                        mul * (fa[k].norm() + fb[k].norm())
+                            * ((TAU * k as f64 + delta) * i as f64 / n as f64 + fa[k].arg()).cos()
+                    })
+                    .sum::<f64>();
+                let f = s.fade[i];
+                let result = s.tail[i] as f64 * (1. - f).powi(2)
+                    + original[i] as f64 * f * f
+                    + correction * (f * (1. - f)).sqrt() / n as f64;
+                assert!((b[i] as f64 - result).abs() < 1e-6);
+            }
+        }
+    }
+}

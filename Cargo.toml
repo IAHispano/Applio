@@ -1,0 +1,12 @@
+[workspace]
+members = ["backend"]
+resolver = "3"
+
+[profile.dev]
+debug = 1
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+debug = "line-tables-only"

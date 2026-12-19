@@ -1,4 +1,4 @@
-"""Create the code-only release asset and inventory for compiled installations."""
+"""Create the application release asset and inventory for compiled installations."""
 
 import argparse
 import json
@@ -61,10 +61,15 @@ def main():
     listing = subprocess.check_output(["git", "ls-files", "-z"], cwd=root).decode(
         "utf-8"
     )
+    # The Windows executable is generated during release packaging. It is
+    # the only untracked file eligible for inclusion in an update.
+    native = "bin/applio.exe"
+    if not (root / native).is_file():
+        parser.error("Build the release CLI and copy it to bin/applio.exe first")
     build(
         root,
         args.output.resolve(),
-        [p for p in listing.split("\0") if p],
+        [p for p in listing.split("\0") if p] + [native],
         args.seed_install,
     )
 

@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "applio-engine"
+version = "0.1.0"
+description = "Native Applio voice conversion and training CLI and Python client"
+requires-python = ">=3.10"
+dependencies = ["torch==2.11.0", "onnxruntime>=1.22,<2"]
+license = {file = "LICENSE"}
+
+[project.scripts]
+applio = "applio_engine.__main__:main"
+
+[tool.setuptools]
+package-dir = {"" = "frontend"}
+packages = ["applio_engine"]
+include-package-data = false

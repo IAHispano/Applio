@@ -1,0 +1,22 @@
+//! Native Applio engine. Gradio and the command-line client use the same path.
+pub mod analysis;
+pub mod audio;
+pub mod catalog;
+pub mod checkpoint;
+pub mod hubert;
+pub mod index;
+pub mod infer;
+pub mod install;
+pub mod ipc;
+pub mod model;
+pub mod model_tools;
+pub mod onnx;
+pub mod pitch;
+pub mod realtime;
+pub mod resources;
+pub mod runtime;
+pub mod settings;
+pub mod spectral;
+pub mod train;
+pub mod tts;
+pub mod worker;

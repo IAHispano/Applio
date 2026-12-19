@@ -1,0 +1,35 @@
+include .cargo/config.toml Cargo.lock Cargo.toml backend/Cargo.toml backend/build.rs
+recursive-include backend/src *.rs *.cpp
+recursive-include backend/configs *.json
+include assets/config_template.json assets/tts_voices.json
+include assets/fixtures/mute/extracted/mute.npy
+include assets/fixtures/mute/f0/mute.wav.npy
+include assets/fixtures/mute/f0_voiced/mute.wav.npy
+include assets/fixtures/mute/sliced_audios/mute24000.wav
+include assets/fixtures/mute/sliced_audios/mute32000.wav
+include assets/fixtures/mute/sliced_audios/mute40000.wav
+include assets/fixtures/mute/sliced_audios/mute44100.wav
+include assets/fixtures/mute/sliced_audios/mute48000.wav
+include assets/fixtures/mute/sliced_audios_16k/mute.wav
+include assets/fixtures/mute_spin-v2/extracted/mute.npy
+include assets/fixtures/mute_spin-v2/f0/mute.wav.npy
+include assets/fixtures/mute_spin-v2/f0_voiced/mute.wav.npy
+include assets/fixtures/mute_spin-v2/sliced_audios/mute24000.wav
+include assets/fixtures/mute_spin-v2/sliced_audios/mute32000.wav
+include assets/fixtures/mute_spin-v2/sliced_audios/mute40000.wav
+include assets/fixtures/mute_spin-v2/sliced_audios/mute48000.wav
+include assets/fixtures/mute_spin-v2/sliced_audios_16k/mute.wav
+include assets/fixtures/mute_spin/extracted/mute.npy
+include assets/fixtures/mute_spin/f0/mute.wav.npy
+include assets/fixtures/mute_spin/f0_voiced/mute.wav.npy
+include assets/fixtures/mute_spin/sliced_audios/mute24000.wav
+include assets/fixtures/mute_spin/sliced_audios/mute32000.wav
+include assets/fixtures/mute_spin/sliced_audios/mute40000.wav
+include assets/fixtures/mute_spin/sliced_audios/mute48000.wav
+include assets/fixtures/mute_spin/sliced_audios_16k/mute.wav
+include assets/fixtures/reference/contentvec/feats.npy
+include assets/fixtures/reference/pitch_coarse.npy
+include assets/fixtures/reference/pitch_fine.npy
+include assets/fixtures/reference/reference.wav
+include assets/fixtures/reference/spin-v2/feats.npy
+include assets/fixtures/reference/spin/feats.npy

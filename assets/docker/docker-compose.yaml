@@ -1,0 +1,21 @@
+services:
+  applio:
+    build:
+      context: ../..
+      dockerfile: assets/docker/Dockerfile_cuda
+    ports:
+      - "127.0.0.1:6969:6969"
+    volumes:
+      - voices:/app/logs
+      - models:/app/models
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  voices:
+  models:

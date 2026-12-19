@@ -19,11 +19,20 @@ assets/audios
 assets/datasets
 assets/config.json
 
-logs
-rvc/models
+/logs/
+/models/
 env*/
 .env*/
 venv*/
 .venv*/
 .applio-update/
 
+
+/target/
+/.work/
+__pycache__/
+/build/
+/dist/
+*.egg-info/
+.ruff_cache/
+.pytest_cache/

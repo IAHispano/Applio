@@ -27,9 +27,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - uses: dtolnay/rust-toolchain@stable
       - name: Install dependencies
+        env:
+          UV_TORCH_BACKEND: cu128
         run: |
-          .\run-install.bat
+          .\run-applio.bat install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force bin
+          Copy-Item target/release/applio.exe bin/applio.exe
+          .\env\python.exe -m pip install huggingface_hub
           .\env\python.exe core.py prerequisites --pretraineds-hifigan --models --exe
       - name: Seed update inventory
         env:
@@ -39,7 +46,7 @@ jobs:
           .\env\python.exe assets/build_update.py --seed-install --output "$env:RUNNER_TEMP\applio-update-package"
       - name: Clean up unnecessary files
         run: |
-          Remove-Item -Path 'LICENSE', 'run-tensorboard.sh', 'run-install.sh', 'run-applio.sh', 'run-install.bat', '.gitignore', '.github', '.git' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path 'target', 'run-applio.sh', 'assets/scripts', '.gitignore', '.github', '.git' -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem -Path . -Include __pycache__ -Recurse -Directory | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
       - name: Read version from config_template.json
         id: get-version

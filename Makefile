@@ -1,22 +1,23 @@
-.PHONY:
-.ONESHELL:
+.PHONY: help run-install build run-applio run-tensorboard test check
 
-# Show help message
 help:
-	@grep -hE '^[A-Za-z0-9_ \-]*?:.*##.*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-30s\033[0m %s\n", $$1, $$2}'
+	@echo 'make run-install | build | run-applio | run-tensorboard | test | check'
 
-# Install dependencies
 run-install:
-	apt-get -y install build-essential python3-dev ffmpeg
-	pip install --upgrade setuptools wheel
-	pip install pip==24.1
-	pip install -r requirements.txt
-	apt-get update
+	./run-applio.sh install
 
-# Run Applio
+build:
+	. .venv/bin/activate && cargo build --release --locked
+
 run-applio:
-	python app.py --share
+	./run-applio.sh run
 
-# Run Tensorboard
 run-tensorboard:
-	python core.py tensorboard
+	./run-applio.sh tensorboard
+
+test:
+	. .venv/bin/activate && cargo test --workspace --locked && cargo build --locked
+	APPLIO_BIN="$(CURDIR)/target/debug/applio" .venv/bin/python -m unittest discover -s frontend/tests
+
+check:
+	. .venv/bin/activate && cargo fmt --all -- --check && cargo clippy --workspace --all-targets --locked -- -D warnings
