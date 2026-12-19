@@ -51,6 +51,10 @@ Use Rust 1.92 or newer, a C++ toolchain, FFmpeg and [uv](https://docs.astral.sh/
 
 For a CPU-only machine without local audio devices, run `UV_TORCH_BACKEND=cpu APPLIO_HEADLESS=1 ./run-applio.sh install --cli`. This still supports file conversion, training and streaming audio over pipes. A fresh Linux CPU environment installed 15 Python packages for the CLI and 68 with Gradio. The PyTorch runtime accounts for much of the installation size. Run the full installer later to add the UI.
 
+**AMD GPUs on Linux.** For [PyTorch 2.11 with ROCm 7.2](https://pytorch.org/get-started/previous-versions/#v2110), run `UV_TORCH_BACKEND=rocm7.2 ./run-applio.sh install`. Add `--cli` to skip Gradio. The Linux installer and notebooks select this wheel automatically when `/dev/kfd` is readable and writable and `nvidia-smi -L` fails. Set the backend explicitly on mixed systems.
+
+Check `./run-applio.sh cli system-info`. A ROCm runtime reports `"rocm": true`. Check that `gpus` also lists your device. An empty list means no GPU is visible. Use `--device rocm:0` for inference or `--gpu 0` for training. Existing `cuda:0` options still work because [PyTorch shares its device API with HIP](https://docs.pytorch.org/docs/stable/notes/hip.html). Native models run through LibTorch. ROCm uses the portable AdamW implementation and skips NVIDIA graph capture and cuDNN packing. ONNX models and SWIFT use the CPU provider on this setup.
+
 Keep existing voices and indexes together under `logs/<voice>/`. The engine stores shared predictors, embedders and pretrained weights in `models/`. Set `APPLIO_OFFLINE=1` to require local assets. Terminal progress updates in place, while `--json` keeps stdout machine-readable. Set `APPLIO_PROGRESS=never` for plain summaries or `always` for bars in a captured terminal.
 
 ### Python client and notebooks
@@ -78,20 +82,27 @@ The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu1
 
 | Task | Rust | Python at `f6d1a02` |
 | --- | ---: | ---: |
-| Preprocessing | 1.13 s | 1.00 s |
-| Pitch and feature extraction | 2.40 s | 10.43 s |
-| Index generation | 0.62 s | 0.99 s |
-| Training and checkpoint save | 38.43 s | 44.21 s |
-| First conversion including worker startup | 0.943 s | 4.983 s |
-| Median subsequent conversion | 0.129 s | 0.927 s |
-| Realtime, median / p95 per 100 ms block | 21.6 / 23.7 ms | 30.7 / 33.3 ms |
-| Realtime with CUDA graphs, median / p95 per 100 ms block | 16.8 / 18.3 ms | 17.5 / 18.7 ms |
+| Preprocessing | 0.28 s | 1.03 s |
+| Pitch and feature extraction | 2.11 s | 10.30 s |
+| Index generation | 0.63 s | 0.96 s |
+| Training and checkpoint save | 28.11 s | 43.82 s |
+| First conversion including worker startup | 0.932 s | 5.112 s |
+| Median subsequent conversion, alternating clips | 120 ms | 944 ms |
+| Median pitch edit, same 2.05 s clip | 45 ms | 825 ms |
+| Realtime, median / p95 per 100 ms block | 21.7 / 23.4 ms | 30.7 / 36.9 ms |
+| Realtime with CUDA graphs, median / p95 per 100 ms block | 16.0 / 16.7 ms | 17.3 / 17.9 ms |
 
-**File conversion.** The Rust worker processed 26.7× real time. The original Python worker reached 4.1× with its usual cleanup and 21.3× with the models kept in memory. Model reuse accounts for much of the difference. All three converted the same five held-out clips twice after warmup (37.42 seconds of input) using the Rust voice, RMVPE, ContentVec and 0.3 retrieval.
+**Training.** The previous Rust build (`6ea5235`) took 38.43 s on this workload. The new trainer batches real and generated audio in each discriminator pass and uses LibTorch’s fused AdamW kernel on NVIDIA GPUs. Set `APPLIO_DISABLE_FUSED_ADAMW=1` to use the portable optimizer for comparison.
+
+**File conversion.** The Rust worker processed 29.7× real time. Python reached 3.9× with its usual cleanup and 21.1× with models kept in memory. All three converted the same five held-out clips twice after warmup (37.42 seconds of input) using the Rust voice, RMVPE, ContentVec and 0.3 retrieval. Consecutive requests used different clips.
+
+**Pitch edits.** A separate test changed the same clip from −5 to +5 semitones in 11 requests. Median latency was 45 ms for Rust and 115 ms for Python with cached models. The Rust worker keeps the last unsplit clip’s untuned pitch and features for up to 30 seconds of audio. It compares processed samples, clears the cache on model changes and skips reuse for CREPE and hybrids containing CREPE. Retrieval and synthesis run on every edit.
+
+**Compared with the previous Rust build.** In a separate comparison against `6ea5235`, both executables used the same voice, index and seed. Across three worker launches per build, median latency fell from 126.5 to 102.0 ms over 30 alternating-file requests and from 90.6 to 44.8 ms over 33 pitch edits. File throughput rose from 27.9× to 33.4× real time. HiFi-GAN and MRF now skip synthesis near the outer edges of discarded padding while retaining the context required for audible samples. Noise and pitch phase still use the full input.
 
 **Realtime.** The table shows block processing with retrieval enabled after warmup. Each test used 187 blocks, 100 ms crossfade and 500 ms history. Timings exclude transport and audio devices. No blocks exceeded 100 ms across the eight runs with retrieval and graphs switched on and off.
 
-**Compatibility.** Both engines loaded each other's exported voices. Each trainer resumed the other's generator and discriminator from step 160 and reached step 192 with finite AdamW moments. On these clips, all 15,424 pitch labels and 7,616 ContentVec vectors matched. Continuous pitch differed by at most 0.0011 Hz. The largest waveform RMS difference across 12 seeded same-checkpoint comparisons was 0.000081 on a ±1 scale. This is a short compatibility test. Independently trained weights differ, and a listening test after a full training run is still needed.
+**Compatibility.** Both engines loaded each other's exported voices. Each trainer resumed the other's generator and discriminator from step 160 and reached step 192 with finite AdamW moments. On these clips, all 15,424 pitch labels and 7,616 ContentVec vectors matched. Continuous pitch differed by at most 0.0011 Hz. Across 12 seeded same-checkpoint comparisons, the waveform RMS difference stayed below 0.000082 on a ±1 scale. This is a short compatibility test. Independently trained weights differ, and a listening test after a full training run is still needed. The Linux ROCm 7.2 build loaded successfully and matched the CPU build byte for byte on a seeded CPU fallback conversion. AMD GPU execution still needs hardware testing.
 
 ### Reproduce the comparison
 

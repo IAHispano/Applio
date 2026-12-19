@@ -261,9 +261,7 @@ impl Stream {
             let frame_count = h.wave.len() / 160;
             let skip = cfg.skip();
             let track = &h.pitch[h.pitch.len() - frame_count..];
-            let mut y = self
-                .converter
-                .window(&h.wave, Some(track), skip as i64, true)?;
+            let mut y = self.converter.stream_window(&h.wave, track, skip as i64)?;
             let rate = self.converter.voice.rate();
             audio::blend_rms(
                 &h.wave[skip * 160..],

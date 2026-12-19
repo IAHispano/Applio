@@ -1,7 +1,28 @@
 use super::data::Schedule;
 use crate::checkpoint::Weights;
 use anyhow::{Context, Result, ensure};
+use std::ffi::c_void;
 use tch::{Kind, Tensor};
+
+#[repr(C)]
+struct AdamParameter {
+    weight: *const c_void,
+    first: *const c_void,
+    second: *const c_void,
+}
+
+unsafe extern "C" {
+    fn applio_adamw(
+        params: *const AdamParameter,
+        count: usize,
+        step: f64,
+        lr: f64,
+        b1: f64,
+        b2: f64,
+        eps: f64,
+        scale: f64,
+    ) -> f64;
+}
 
 pub use crate::runtime::Precision;
 /// Back off and retry the same minibatch on FP16 overflow. This also keeps
@@ -97,6 +118,43 @@ impl Adam {
     /// weights, moments and the optimizer step untouched.
     pub fn step(&mut self, params: &mut Weights, lr: f64, scale: f64) -> Result<f64> {
         let _guard = tch::no_grad_guard();
+        // ATen stores its CUDA step scalar in float32.
+        if self.steps < (1 << 24)
+            && params
+                .values()
+                .next()
+                .is_some_and(|p| crate::runtime::nvidia(p.device()))
+            && std::env::var_os("APPLIO_DISABLE_FUSED_ADAMW").is_none()
+        {
+            let group: Vec<_> = params
+                .iter()
+                .map(|(key, p)| AdamParameter {
+                    weight: p.as_ptr().cast(),
+                    first: self.state[&format!("m.{key}")].as_ptr().cast(),
+                    second: self.state[&format!("v.{key}")].as_ptr().cast(),
+                })
+                .collect();
+            // The maps own all tensor handles throughout the synchronous call.
+            // Never retry on an ATen error, as some tensors may have changed.
+            let norm = unsafe {
+                applio_adamw(
+                    group.as_ptr(),
+                    group.len(),
+                    (self.steps + 1) as f64,
+                    lr,
+                    self.betas[0],
+                    self.betas[1],
+                    self.eps,
+                    scale,
+                )
+            };
+            ensure!(norm != -1., "training graph produced no gradients");
+            ensure!(norm != -2., "CUDA AdamW failed");
+            if norm.is_finite() {
+                self.steps += 1;
+            }
+            return Ok(norm);
+        }
         let norms: Vec<_> = params
             .values()
             .map(Tensor::grad)
@@ -138,6 +196,50 @@ impl Adam {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gpu_adamw_matches_portable_after_resume_and_overflow() -> Result<()> {
+        if !tch::Cuda::is_available() {
+            return Ok(());
+        }
+        let h: super::super::data::Hyper = serde_json::from_value(super::super::template(40000)?)?;
+        let run = |device| -> Result<_> {
+            let p = Tensor::from_slice(&[0.5f32, -2., 1.])
+                .to_device(device)
+                .set_requires_grad(true);
+            let mut params = Weights::from([
+                ("w".into(), p.shallow_clone()),
+                ("unused".into(), p.ones_like()),
+            ]);
+            let mut adam = Adam::new(&params, &h.train, Weights::new(), 0)?;
+            let mut norms = Vec::new();
+            for scale in [1., 65536., 0.5, 256.] {
+                zero(&mut params);
+                (p.square().sum(Kind::Float) * scale).backward();
+                norms.push(adam.step(&mut params, 0.002, scale)?);
+                adam = Adam::new(&params, &h.train, adam.state, adam.steps)?;
+            }
+            zero(&mut params);
+            let before = p.copy();
+            let m = adam.state["m.w"].copy();
+            let v = adam.state["v.w"].copy();
+            (p.sum(Kind::Float) * f64::INFINITY).backward();
+            assert!(!adam.step(&mut params, 0.002, 256.)?.is_finite());
+            assert_eq!(adam.steps, 4);
+            assert!(p.equal(&before) && m.equal(&adam.state["m.w"]) && v.equal(&adam.state["v.w"]));
+            assert!(params["unused"].equal(&p.ones_like()));
+            assert_eq!(adam.state["m.unused"].abs().max().double_value(&[]), 0.);
+            Ok((
+                Tensor::from_slice(&norms),
+                Tensor::cat(&[p, m, v], 0).to_device(tch::Device::Cpu),
+            ))
+        };
+        let (norm, state) = run(tch::Device::Cpu)?;
+        let (gpu_norm, gpu_state) = run(tch::Device::Cuda(0))?;
+        assert!(gpu_norm.allclose(&norm, 1e-6, 1e-6, false));
+        assert!(gpu_state.allclose(&state, 1e-6, 1e-6, false));
+        Ok(())
+    }
+
     #[test]
     fn adamw_and_nonfinite() -> Result<()> {
         let h: super::super::data::Hyper = serde_json::from_value(super::super::template(40000)?)?;

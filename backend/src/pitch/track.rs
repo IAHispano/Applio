@@ -89,6 +89,11 @@ impl PitchTracker {
         }
         Ok(Self { models, high })
     }
+    pub(crate) fn deterministic(&self) -> bool {
+        // CREPE dithers pitch estimates on every call, including hybrid runs.
+        !self.models.iter().any(|m| matches!(m, Predictor::Crepe(_)))
+    }
+
     pub fn extract(&mut self, audio: &[f32]) -> Result<Vec<f32>> {
         ensure!(!audio.is_empty(), "no audio for pitch extraction");
         let mut tracks = Vec::new();
@@ -142,6 +147,12 @@ impl PitchTracker {
     }
 
     pub fn for_conversion(&mut self, x: &[f32], tuning: Tuning) -> Result<Vec<f32>> {
+        let mut track = self.normalized_pitch(x)?;
+        tuning.apply(&mut track);
+        Ok(track)
+    }
+
+    pub(crate) fn normalized_pitch(&mut self, x: &[f32]) -> Result<Vec<f32>> {
         let mut levels: Vec<_> = x.iter().map(|x| x.abs()).collect();
         let pos = (levels.len().saturating_sub(1)) as f64 * 0.999;
         let i = pos.floor() as usize;
@@ -150,13 +161,11 @@ impl PitchTracker {
         let next = right.iter().copied().min_by(f32::total_cmp).unwrap_or(*v);
         let scale = *v + (next - *v) * pos.fract() as f32;
         drop(levels);
-        let mut track = if scale > 0. {
-            self.extract(&x.iter().map(|v| v / scale).collect::<Vec<_>>())?
+        if scale > 0. {
+            self.extract(&x.iter().map(|v| v / scale).collect::<Vec<_>>())
         } else {
-            self.extract(x)?
-        };
-        tuning.apply(&mut track);
-        Ok(track)
+            self.extract(x)
+        }
     }
 }
 

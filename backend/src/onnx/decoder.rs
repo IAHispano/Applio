@@ -61,7 +61,7 @@ impl Hybrid {
         );
         let (path, half) = if requested.eq_ignore_ascii_case("auto") {
             let precision = match precision {
-                "auto" if device.is_cuda() => "float16",
+                "auto" if runtime::nvidia(device) => "float16",
                 "auto" => "float32",
                 "float32" | "float16" => precision,
                 _ => bail!("unsupported ONNX precision {precision}"),

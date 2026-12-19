@@ -234,9 +234,10 @@ fn conversion() -> Result<()> {
             index_path: use_index.then(|| fixtures().join("faiss_768_240.index")),
             ..Options::default()
         };
-        let mut vc = Converter::new(options, Device::Cpu, Purpose::Offline)?;
+        let mut vc = Converter::new(options.clone(), Device::Cpu, Purpose::Offline)?;
+        let clip = Audio::load(fixtures().join("speech.wav"))?;
         tch::manual_seed(230);
-        let result = vc.convert(Audio::load(fixtures().join("speech.wav"))?)?;
+        let result = vc.convert(clip.clone())?;
         let y = Tensor::from_slice(&result.samples);
         let target = read(name);
         let rms = (&y - &target)
@@ -247,6 +248,34 @@ fn conversion() -> Result<()> {
         eprintln!("{name} waveform RMS error {rms}");
         compare(name, &y, 0.001);
         assert!(rms < 0.0001);
+
+        // A pitch edit must use the original analysis. Replacing the input
+        // with different samples of identical length must invalidate it.
+        if use_index {
+            let mut edited = options;
+            edited.pitch = -3.;
+            edited.index_rate = 0.25;
+            vc.reconfigure(edited.clone(), Purpose::Offline)?;
+            tch::manual_seed(230);
+            let retuned = vc.convert(clip.clone())?;
+            assert_ne!(retuned.samples, result.samples);
+            let mut other = clip.clone();
+            other.samples.reverse();
+            tch::manual_seed(230);
+            let changed = vc.convert(other.clone())?;
+            drop(vc);
+            let mut fresh = Converter::new(edited, Device::Cpu, Purpose::Offline)?;
+            for (audio, expected) in [(other, changed), (clip, retuned)] {
+                tch::manual_seed(230);
+                let actual = fresh.convert(audio)?;
+                assert!(Tensor::from_slice(&actual.samples).allclose(
+                    &Tensor::from_slice(&expected.samples),
+                    1e-6,
+                    1e-6,
+                    false
+                ));
+            }
+        }
     }
     Ok(())
 }

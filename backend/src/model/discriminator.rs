@@ -25,6 +25,10 @@ pub struct Response {
     pub features: Vec<Tensor>,
 }
 impl Response {
+    pub(crate) fn paired_loss(&self) -> Tensor {
+        let pair = self.score.to_kind(Kind::Float).chunk(2, 0);
+        (&pair[0] - 1.).square().mean(Kind::Float) + pair[1].square().mean(Kind::Float)
+    }
     pub fn adversarial(&self, real: bool) -> Tensor {
         (self.score.to_kind(Kind::Float) - if real { 1. } else { 0. })
             .square()

@@ -8,12 +8,11 @@ export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 if ! command -v uv >/dev/null; then python -m pip install -q uv; fi
 if [[ ! -x .venv/bin/python ]]; then uv venv --python 3.12 --seed .venv; fi
 source .venv/bin/activate
-if [[ -z "${UV_TORCH_BACKEND:-}" ]]; then
-    export UV_TORCH_BACKEND=cpu
-    if nvidia-smi -L >/dev/null 2>&1; then export UV_TORCH_BACKEND=cu128; fi
-fi
+source assets/scripts/torch.sh
+default_backend=cpu
+if nvidia-smi -L >/dev/null 2>&1; then default_backend=cu128; fi
 export UV_HTTP_TIMEOUT=600
-uv pip install --python .venv/bin/python -r requirements-engine.txt
+applio_install_runtime requirements-engine.txt "$default_backend"
 if [[ -z "$wheel" ]]; then
     if ! command -v cargo >/dev/null; then
         curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal

@@ -6,7 +6,7 @@ use tch::{Device, Tensor};
 
 pub(crate) fn enabled(device: Device) -> bool {
     cfg!(cuda_graphs)
-        && device.is_cuda()
+        && crate::runtime::nvidia(device)
         && std::env::var("APPLIO_ENABLE_CUDA_GRAPHS").as_deref() == Ok("1")
         && std::env::var("APPLIO_DISABLE_CUDA_GRAPHS").as_deref() != Ok("1")
 }

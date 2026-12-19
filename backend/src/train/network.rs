@@ -205,13 +205,15 @@ impl Worker {
             } else {
                 self.forward(batch, step.h)?
             };
+            // These discriminators have no cross-example normalization.
+            // Combine real and detached audio in one convolution per layer.
+            let paired = Tensor::cat(&[&out.real, &out.fake.detach()], 0);
             // Each branch has its own parameters. Release its activations
             // immediately instead of retaining nine graphs at once.
             for branch in &self.discriminator.branches {
-                let loss = self.precision.autocast(|| {
-                    branch.forward(&out.real).adversarial(true)
-                        + branch.forward(&out.fake.detach()).adversarial(false)
-                });
+                let loss = self
+                    .precision
+                    .autocast(|| branch.forward(&paired).paired_loss());
                 total += loss.detach() * ratio;
                 (loss * (step.scale * ratio)).backward();
             }

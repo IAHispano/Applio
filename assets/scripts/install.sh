@@ -41,11 +41,16 @@ if [[ ! -x .venv/bin/python ]]; then
 fi
 source .venv/bin/activate
 export UV_HTTP_TIMEOUT="${UV_HTTP_TIMEOUT:-300}"
-pip_flags=()
-if [[ "$(uname -s)" != Darwin ]]; then
-    pip_flags+=(--torch-backend "${UV_TORCH_BACKEND:-auto}")
+source assets/scripts/torch.sh
+torch_version() {
+    python -c 'from importlib.metadata import version; print(version("torch"))' 2>/dev/null || true
+}
+previous=$(torch_version)
+applio_install_runtime "$requirements" auto
+if [[ -n "$previous" && "$previous" != "$(torch_version)" ]]; then
+    # torch-sys records the accelerator libraries during its build.
+    cargo clean --release -p torch-sys
 fi
-uv pip install --python .venv/bin/python -r "$requirements" "${pip_flags[@]}"
 cargo build --release --locked "${build_flags[@]}"
 "${CARGO_TARGET_DIR:-target}/release/applio" --version
 if [[ "$requirements" == requirements.txt ]]; then

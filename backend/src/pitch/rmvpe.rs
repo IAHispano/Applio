@@ -89,7 +89,7 @@ impl Rmvpe {
         }
         // cuDNN can reuse a packed bidirectional GRU instead of compacting it
         // on every window. The parameter views own the resulting storage.
-        if device.is_cuda() && Tensor::internal_use_cudnn_rnn_flatten_weight() {
+        if crate::runtime::nvidia(device) && Tensor::internal_use_cudnn_rnn_flatten_weight() {
             let _packed = Tensor::f_internal_cudnn_rnn_flatten_weight(
                 &gru,
                 4,

@@ -112,6 +112,7 @@ pub struct Hifi {
     sr: i64,
     hop: i64,
     mrf: bool,
+    context: i64,
     source: Option<Layer>,
     pre: Layer,
     cond: Layer,
@@ -181,12 +182,31 @@ impl Hifi {
             sr: c.sr,
             hop: c.hop(),
             mrf,
+            context: Self::context_frames(m),
             source,
             pre,
             cond,
             ups,
             post,
         })
+    }
+
+    // Bound the receptive field on each side, working back from conv_post
+    // through the widest residual path and each transposed convolution.
+    // The full kernel allowance also covers the source branch boundaries.
+    fn context_frames(m: &ModelConfig) -> i64 {
+        let residual = m
+            .resblock_kernel_sizes
+            .iter()
+            .zip(&m.resblock_dilation_sizes)
+            .map(|(k, ds)| (k / 2) * ds.iter().map(|d| d + 1).sum::<i64>())
+            .max()
+            .unwrap_or(0);
+        let mut radius = 3;
+        for (&stride, &kernel) in m.upsample_rates.iter().zip(&m.upsample_kernel_sizes).rev() {
+            radius = (radius + residual + kernel + stride - 1) / stride;
+        }
+        radius + 3 // conv_pre
     }
 
     pub(crate) fn excitation(&self, f0: Option<&Tensor>) -> Option<Tensor> {
@@ -207,7 +227,35 @@ impl Hifi {
         })
     }
     pub fn forward(&self, z: &Tensor, f0: Option<&Tensor>, g: &Tensor) -> Tensor {
-        let source = self.excitation(f0);
+        self.decode(z, self.excitation(f0), g)
+    }
+
+    pub(crate) fn forward_file(
+        &self,
+        z: &Tensor,
+        f0: Option<&Tensor>,
+        g: &Tensor,
+    ) -> Result<Tensor> {
+        // Excitation integrates phase and draws noise across the full window.
+        // Trim only after those operations and the non-local encoder/flow.
+        self.decode_file(z, self.excitation(f0), g)
+    }
+
+    fn decode_file(&self, z: &Tensor, source: Option<Tensor>, g: &Tensor) -> Result<Tensor> {
+        let cut = (self.sr / self.hop - self.context).max(0);
+        let frames = z.size()[2] - 2 * cut;
+        let trim = self.sr - cut * self.hop;
+        ensure!(
+            frames * self.hop > 2 * trim,
+            "voice produced no usable samples"
+        );
+        let z = z.narrow(2, cut, frames);
+        let source = source.map(|x| x.narrow(2, cut * self.hop, frames * self.hop));
+        let out = self.decode(&z, source, g);
+        Ok(out.narrow(2, trim, out.size()[2] - 2 * trim))
+    }
+
+    fn decode(&self, z: &Tensor, source: Option<Tensor>, g: &Tensor) -> Tensor {
         let mut x = self.pre.apply(z) + self.cond.apply(g);
         for up in &self.ups {
             x = up.conv.up(&leaky(&x, 0.1), up.stride);
@@ -352,5 +400,49 @@ impl Refine {
             x = up.process(&up.conv.apply(&Tensor::cat(&[y, skip], 1)));
         }
         self.post.apply(&leaky(&x, 0.2)).tanh()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_decode_keeps_both_edges_of_the_full_waveform() -> Result<()> {
+        let cpu = (Kind::Float, Device::Cpu);
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../configs/48000.json"))?;
+        let mut model: ModelConfig = serde_json::from_value(config["model"].clone())?;
+        model.inter_channels = 4;
+        model.gin_channels = 4;
+        model.upsample_initial_channel = 16;
+        for (sr, vocoder) in [(48000, Vocoder::Hifi), (44100, Vocoder::Mrf)] {
+            if sr == 44100 {
+                model.upsample_rates = vec![7, 7, 3, 3];
+                model.upsample_kernel_sizes = vec![14, 14, 6, 6];
+            }
+            let cfg = Config {
+                sr,
+                vocoder,
+                f0: true,
+                model: model.clone(),
+                spec_channels: 1025,
+            };
+            cfg.validate()?;
+            let net = Hifi::new(&mut Builder::new(None, Device::Cpu, false), &cfg)?;
+            let z = Tensor::randn([1, 4, 207], cpu);
+            let g = Tensor::randn([1, 4, 1], cpu);
+            let hz = Tensor::rand([1, 207], cpu) * 200. + 100.;
+            let source = net.excitation(Some(&hz)).unwrap();
+            let full = net.decode(&z, Some(source.shallow_clone()), &g);
+            let cropped = net.decode_file(&z, Some(source), &g)?;
+            assert_eq!(cropped.size(), [1, 1, 7 * cfg.hop()]);
+            assert!(cropped.allclose(&full.narrow(2, sr, 7 * cfg.hop()), 1e-5, 1e-5, false));
+            assert!(
+                net.forward_file(&z.narrow(2, 0, 200), Some(&hz.narrow(1, 0, 200)), &g)
+                    .is_err()
+            );
+        }
+        Ok(())
     }
 }

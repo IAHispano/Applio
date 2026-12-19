@@ -88,7 +88,7 @@ def worker(cmd, env, dest, label, inputs, voice, original, index):
                     return
             raise RuntimeError(f"{label} exited unexpectedly")
 
-        def render(model, src, tag, retrieve):
+        def render(model, src, tag, retrieve, pitch=0):
             out = dest / f"{tag}_{src.stem}.wav"
             msg = dict(
                 command="infer",
@@ -102,7 +102,7 @@ def worker(cmd, env, dest, label, inputs, voice, original, index):
                     indexRate=0.3 if retrieve else 0.0,
                     protect=0.33,
                     volumeEnvelope=1.0,
-                    pitch=0,
+                    pitch=pitch,
                     sid=0,
                     embedderModel="contentvec",
                     exportFormat="WAV",
@@ -119,11 +119,21 @@ def worker(cmd, env, dest, label, inputs, voice, original, index):
         receive("ready")
         render(voice, inputs[0], label, True)
         cold = time.perf_counter() - start
-        times = [render(voice, src, label, True)[0] for src in inputs * 2]
+        # Start on a different file from the cold request. Measure reuse
+        # of a single clip separately from the alternating-file workload.
+        order = inputs[1:] + inputs[:1]
+        times = [render(voice, src, label, True)[0] for src in order * 2]
+        retune = [
+            render(voice, inputs[0], f"{label}_retune", True, pitch)[0]
+            for pitch in range(-5, 6)
+        ]
         duration = sum(sf.info(src).duration for src in inputs) * 2
         metrics = {
             "cold": cold,
             "warm": times,
+            "retune": retune,
+            "retune_median": statistics.median(retune),
+            "retune_seconds": sf.info(inputs[0]).duration,
             "median": statistics.median(times),
             "rtf": sum(times) / duration,
             "seconds": duration,

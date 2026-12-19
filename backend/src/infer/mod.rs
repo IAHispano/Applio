@@ -4,7 +4,7 @@ use crate::{
     audio::{self, Audio, Cleanup, Formant},
     hubert::Hubert,
     index::Index,
-    model::Synthesizer,
+    model::{Decoder, Synthesizer},
     onnx::{Hybrid, Onnx},
     pitch::{self, PitchTracker, Purpose, Tuning},
     resources, settings,
@@ -53,6 +53,34 @@ impl Voice {
             Self::Hybrid(n) => n.network.config.model.text_enc_hidden_dim == 256,
         }
     }
+    fn render_file(
+        &mut self,
+        x: &Tensor,
+        coarse: Option<&Tensor>,
+        fine: Option<&Tensor>,
+        p: &Options,
+    ) -> Result<Tensor> {
+        if let Self::Torch(n) = self
+            && let Decoder::Hifi(net) = &n.decoder
+        {
+            let (z, hz, g) = n.latent(x, coarse, fine, p.sid, 0)?;
+            let decode = || net.forward_file(&z, hz.as_ref(), &g);
+            return if p.decoder_fp16 && x.device().is_cuda() {
+                Ok(crate::runtime::Precision::Fp16
+                    .autocast(decode)?
+                    .to_kind(tch::Kind::Float))
+            } else {
+                decode()
+            };
+        }
+        let trim = self.rate() as i64;
+        let out = self
+            .render(x, coarse, fine, p.sid, 0, p.decoder_fp16)?
+            .flatten(0, -1);
+        ensure!(out.size()[0] > 2 * trim, "voice produced no usable samples");
+        Ok(out.narrow(0, trim, out.size()[0] - 2 * trim))
+    }
+
     pub fn render(
         &mut self,
         x: &Tensor,
@@ -86,7 +114,22 @@ struct StreamGraphs {
     voice: crate::runtime::graph::Replay,
     render_key: Option<(i64, i64, bool)>,
 }
+// One short clip per worker. Cache before tuning and retrieval so controls
+// can change freely. Never retain generated audio or streaming input.
+struct Analysis {
+    wave: Vec<f32>,
+    pitch: Option<Vec<f32>>,
+    features: Tensor,
+}
+
+enum Window<'a> {
+    Segment,
+    Stream,
+    File(Option<&'a Tensor>),
+}
+
 pub struct Converter {
+    analysis: Option<Analysis>,
     graphs: Option<StreamGraphs>,
     pub(crate) voice: Voice,
     embedder: Hubert,
@@ -135,6 +178,7 @@ impl Converter {
         )?;
         let embedder = Hubert::load(path, device)?;
         Ok(Self {
+            analysis: None,
             graphs: (matches!(purpose, Purpose::Realtime)
                 && crate::runtime::graph::enabled(device))
             .then(StreamGraphs::default),
@@ -184,7 +228,7 @@ impl Converter {
             None
         };
         let predictor = if !next.f0() {
-            Some(None)
+            self.predictor.is_some().then_some(None)
         } else if old.f0_method != options.f0_method || self.predictor.is_none() {
             Some(Some(PitchTracker::load(
                 &options.f0_method,
@@ -207,6 +251,9 @@ impl Converter {
         } else {
             None
         };
+        if voice.is_some() || embedder.is_some() || predictor.is_some() {
+            self.analysis = None;
+        }
         if (voice.is_some() || embedder.is_some())
             && let Some(cache) = &mut self.graphs
         {
@@ -239,24 +286,40 @@ impl Converter {
     /// Convert one contiguous 16 kHz window. The caller owns context padding
     /// and maps pitch frames onto the same 10 ms clock.
     pub fn segment(&mut self, x: &[f32], track: Option<&[f32]>, skip: i64) -> Result<Vec<f32>> {
-        self.window(x, track, skip, false)
+        self.window(x, track, skip, Window::Segment)
     }
-    pub(crate) fn window(
+    pub(crate) fn stream_window(
+        &mut self,
+        x: &[f32],
+        track: &[f32],
+        skip: i64,
+    ) -> Result<Vec<f32>> {
+        self.window(x, Some(track), skip, Window::Stream)
+    }
+    fn encode(&mut self, x: &[f32], streaming: bool) -> Result<Tensor> {
+        let input = Tensor::from_slice(x).to_device(self.device);
+        let v1 = self.voice.v1();
+        if streaming && let Some(cache) = &mut self.graphs {
+            cache
+                .encoder
+                .run(&[&input], |x| self.embedder.encode(x[0], v1))
+        } else {
+            self.embedder.encode(&input, v1)
+        }
+    }
+    fn window(
         &mut self,
         x: &[f32],
         track: Option<&[f32]>,
         skip: i64,
-        streaming: bool,
+        mode: Window<'_>,
     ) -> Result<Vec<f32>> {
+        let streaming = matches!(mode, Window::Stream);
         let _guard = tch::no_grad_guard();
-        let input = Tensor::from_slice(x).to_device(self.device);
-        let v1 = self.voice.v1();
-        let base = if streaming && let Some(cache) = &mut self.graphs {
-            cache
-                .encoder
-                .run(&[&input], |x| self.embedder.encode(x[0], v1))?
+        let base = if let Window::File(Some(base)) = mode {
+            base.shallow_clone()
         } else {
-            self.embedder.encode(&input, v1)?
+            self.encode(x, streaming)?
         };
         let base = if streaming {
             let last = base.narrow(1, base.size()[1] - 1, 1);
@@ -332,6 +395,11 @@ impl Converter {
         };
         let native = matches!(self.voice, Voice::Torch(_));
         let mut render = |x: &[&Tensor]| {
+            if matches!(mode, Window::File(_)) {
+                return self
+                    .voice
+                    .render_file(x[0], x.get(1).copied(), x.get(2).copied(), p);
+            }
             self.voice.render(
                 x[0],
                 x.get(1).copied(),
@@ -382,24 +450,44 @@ impl Converter {
         let wave = audio::zero_phase(&wave);
         let cuts = split_points(&wave, self.device);
         let padded = audio::reflect(&wave, PAD);
-        let track = self
-            .predictor
-            .as_mut()
-            .map(|tracker| tracker.for_conversion(&padded, p.tuning()))
-            .transpose()?;
+        let cacheable = cuts.is_empty()
+            && wave.len() <= 30 * PAD
+            && self
+                .predictor
+                .as_ref()
+                .is_none_or(PitchTracker::deterministic);
+        let cached = self.analysis.take().filter(|a| cacheable && a.wave == wave);
+        let (mut track, features) = if let Some(a) = cached {
+            (a.pitch, Some(a.features))
+        } else {
+            let pitch = self
+                .predictor
+                .as_mut()
+                .map(|tracker| tracker.normalized_pitch(&padded))
+                .transpose()?;
+            let features = cacheable.then(|| self.encode(&padded, false)).transpose()?;
+            (pitch, features)
+        };
+        let original = features.as_ref().and_then(|_| track.clone());
+        if let Some(hz) = &mut track {
+            p.tuning().apply(hz);
+        }
         let rate = self.voice.rate();
-        let trim = rate as usize;
         let mut output = Vec::new();
         let mut start = 0;
         for end in cuts.into_iter().chain(std::iter::once(wave.len())) {
             let right = (end + 2 * PAD + HOP).min(padded.len());
             let hz = track.as_ref().map(|values| &values[start / HOP..]);
-            let segment = self.segment(&padded[start..right], hz, 0)?;
-            ensure!(segment.len() > 2 * trim, "voice produced no usable samples");
-            output.extend_from_slice(&segment[trim..segment.len() - trim]);
+            let mode = Window::File(features.as_ref());
+            output.extend(self.window(&padded[start..right], hz, 0, mode)?);
             start = end;
         }
         audio::blend_rms(&wave, 16000, &mut output, rate, p.volume_envelope);
+        self.analysis = features.map(|features| Analysis {
+            wave,
+            pitch: original,
+            features,
+        });
         audio::limit(&mut output, 0.99);
         let mut audio = Audio {
             samples: output,

@@ -69,6 +69,7 @@ fn main() {
     // Portable CPU-built wheels must also load with a CPU-only torch.
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
         && dir.join("libtorch_cuda.so").exists()
+        && !dir.join("libtorch_hip.so").exists()
         && env::var_os("APPLIO_PORTABLE").is_none()
     {
         let toolkit = env::var_os("CUDA_HOME")

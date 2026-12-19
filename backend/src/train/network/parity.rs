@@ -40,14 +40,12 @@ fn training_gradients() -> Result<()> {
             "{name} generator"
         );
         let disc_loss = tch::no_grad(|| {
+            let paired = Tensor::cat(&[&out.real, &out.fake], 0);
             worker
                 .discriminator
                 .branches
                 .iter()
-                .map(|branch| {
-                    branch.forward(&out.real).adversarial(true)
-                        + branch.forward(&out.fake).adversarial(false)
-                })
+                .map(|branch| branch.forward(&paired).paired_loss())
                 .reduce(|a, b| a + b)
                 .unwrap()
         });

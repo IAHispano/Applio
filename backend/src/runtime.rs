@@ -5,6 +5,21 @@ pub use precision::Precision;
 use std::path::{Path, PathBuf};
 use tch::Device;
 
+unsafe extern "C" {
+    fn applio_is_rocm() -> bool;
+}
+
+fn rocm() -> bool {
+    // SAFETY: this reads the active ATen backend and takes no pointers.
+    unsafe { applio_is_rocm() }
+}
+
+// PyTorch uses Device::Cuda for both CUDA and HIP tensors. Only guard
+// vendor-specific operations here. Regular tensor math runs on either GPU.
+pub(crate) fn nvidia(device: Device) -> bool {
+    device.is_cuda() && !rocm()
+}
+
 pub fn packages() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("APPLIO_PYTHON_PACKAGES") {
         return Some(dir.into());
@@ -26,17 +41,23 @@ pub fn device(request: &str) -> Result<Device> {
         "-" | "cpu" | "auto" | "" => Device::Cpu,
         "mps" => bail!("Metal is unavailable"),
         _ => {
+            let s = if s == "rocm" || s.starts_with("rocm:") {
+                ensure!(rocm(), "ROCm requires the AMD build of PyTorch");
+                s.replacen("rocm", "cuda", 1)
+            } else {
+                s
+            };
             let index = if s == "cuda" {
                 0
             } else {
                 s.strip_prefix("cuda:")
                     .unwrap_or(&s)
                     .parse::<usize>()
-                    .context("expected auto, cpu, mps or cuda:N")?
+                    .context("expected auto, cpu, mps, cuda:N or rocm:N")?
             };
             ensure!(
                 tch::Cuda::is_available() && index < (tch::Cuda::device_count() as usize),
-                "CUDA device {index} is unavailable"
+                "GPU {index} is unavailable"
             );
             Device::Cuda(index)
         }
@@ -84,7 +105,9 @@ pub fn ort_session(path: &Path, device: Device) -> Result<ort::session::Session>
     let mut builder = Session::builder(&env)?
         .with_intra_threads(2)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    if let Device::Cuda(index) = device {
+    if let Device::Cuda(index) = device
+        && !rocm()
+    {
         builder = builder
             .with_execution_providers([ort::ep::CUDA::default()
                 .with_device_id(index as i32)
@@ -101,7 +124,14 @@ pub fn system_info(device: Device) -> Result<serde_json::Value> {
     use serde_json::json;
     let count = tch::Cuda::device_count();
     let mut gpus = Vec::new();
-    if count > 0 {
+    let is_rocm = rocm();
+    if is_rocm {
+        for index in 0..count {
+            gpus.push(
+                json!({"index":index,"name":format!("AMD GPU {index} (ROCm)"),"vram_mib":null}),
+            );
+        }
+    } else if count > 0 {
         let output = std::process::Command::new("nvidia-smi")
             .args([
                 "--query-gpu=index,name,memory.total,compute_cap,uuid",
@@ -141,7 +171,7 @@ pub fn system_info(device: Device) -> Result<serde_json::Value> {
     }
     Ok(
         json!({"device":format!("{device:?}"),"cuda_devices":count,"mps":tch::utils::has_mps(),"gpus":gpus,
-        "cuda_graphs":cfg!(cuda_graphs),"soxr":crate::audio::soxr::available(),"audio_device":cfg!(feature="audio-device"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+        "rocm":is_rocm,"cuda_graphs":cfg!(cuda_graphs) && !is_rocm,"soxr":crate::audio::soxr::available(),"audio_device":cfg!(feature="audio-device"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
         "root":settings::root(),"models":settings::models(),"logs":settings::logs()?,"config":settings::config_path()}),
     )
 }
