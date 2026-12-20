@@ -1,4 +1,4 @@
-import os, sys
+import os
 import json
 from pathlib import Path
 from locale import getlocale
@@ -6,7 +6,6 @@ from locale import getlocale
 from frontend.preferences import read_preferences
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 
 class I18nAuto:
@@ -43,9 +42,6 @@ class I18nAuto:
     def _get_available_languages(self):
         language_files = [path.stem for path in Path(self.LANGUAGE_PATH).glob("*.json")]
         return language_files
-
-    def _language_exists(self, language):
-        return (Path(self.LANGUAGE_PATH) / f"{language}.json").exists()
 
     def __call__(self, key):
         return self.language_map.get(key, key)

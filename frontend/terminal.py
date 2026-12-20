@@ -132,34 +132,6 @@ def _redirect(path):
     )
 
 
-def _use_terminal_dimensions(path):
-    """Let tqdm measure the mirrored terminal instead of its redirected log file."""
-    import tqdm.std
-
-    previous = tqdm.std._screen_shape_wrapper
-    size_path = Path(path).with_suffix(".size")
-
-    def screen_shape_wrapper():
-        native = previous()
-
-        def dimensions(stream):
-            size = native(stream) if native else (None, None)
-            if all(size):
-                return size
-            try:
-                columns, lines = map(int, size_path.read_text().split())
-                if columns > 1 and lines > 1:
-                    return columns - 1, lines - 1
-            except (OSError, ValueError):
-                pass
-            return size
-
-        return dimensions
-
-    tqdm.std._screen_shape_wrapper = screen_shape_wrapper
-    return tqdm.std, previous, screen_shape_wrapper
-
-
 class TerminalCapture:
     def __init__(self):
         self.directory = tempfile.TemporaryDirectory(
@@ -181,7 +153,6 @@ class TerminalCapture:
         os.environ["PYTHONUNBUFFERED"] = "1"
         os.environ["PYTHONIOENCODING"] = "utf-8"
         _redirect(self.path)
-        self.progress_dimensions = _use_terminal_dimensions(self.path)
         self.thread = threading.Thread(
             target=self._echo, name="terminal-mirror", daemon=True
         )
@@ -236,7 +207,7 @@ class TerminalCapture:
             stream.seek(offset)
             data = stream.read(_MAX_VIEW)
         text = _ANSI.sub("", data.decode("utf-8", errors="replace"))
-        # tqdm uses CR to replace the current line. Keep only its latest update.
+        # Progress bars use CR to replace the current line. Keep only its latest update.
         text = "\n".join(
             line.split("\r")[-1] for line in text.replace("\r\n", "\n").split("\n")
         )
@@ -275,9 +246,6 @@ class TerminalCapture:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = value
-        module, previous, installed = self.progress_dimensions
-        if module._screen_shape_wrapper is installed:
-            module._screen_shape_wrapper = previous
         self.stop.set()
         self.thread.join(timeout=2)
         if not self.thread.is_alive():

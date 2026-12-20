@@ -125,6 +125,14 @@ impl Session {
         }
         let options = || serde_json::from_value::<Options>(params.clone());
         let mut data = match cmd {
+            "preferences" => settings::preferences(req.get("changes"), req["initialize"] == true)?,
+            "custom_models" => crate::catalog::custom_models(),
+            "training_files" => crate::catalog::training_files(req["exportsOnly"] == true)?,
+            "audio_files" => crate::catalog::audio_files(),
+            "preset" => {
+                crate::catalog::preset(text(req, "folder")?, optional("name"), req.get("values"))?
+            }
+            "pretrained_catalog" => crate::resources::pretrained_catalog(),
             "system_info" => crate::runtime::system_info(self.device)?,
             #[cfg(feature = "audio-device")]
             "devices" => crate::realtime::device::list()?,

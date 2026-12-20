@@ -15,26 +15,14 @@ pub struct Audio {
     pub samples: Vec<f32>,
     pub rate: u32,
 }
+pub const EXTENSIONS: &[&str] = &[
+    "wav", "mp3", "flac", "ogg", "opus", "m4a", "mp4", "aac", "alac", "wma", "aiff", "aif", "webm",
+    "ac3",
+];
 pub fn supported(path: &Path) -> bool {
-    path.extension().and_then(|s| s.to_str()).is_some_and(|s| {
-        matches!(
-            s.to_ascii_lowercase().as_str(),
-            "wav"
-                | "mp3"
-                | "flac"
-                | "ogg"
-                | "opus"
-                | "m4a"
-                | "mp4"
-                | "aac"
-                | "alac"
-                | "wma"
-                | "aiff"
-                | "aif"
-                | "webm"
-                | "ac3"
-        )
-    })
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| EXTENSIONS.iter().any(|e| s.eq_ignore_ascii_case(e)))
 }
 pub fn ffmpeg() -> Command {
     let name = if cfg!(windows) {

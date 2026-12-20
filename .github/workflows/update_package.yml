@@ -41,8 +41,11 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force bin
           Copy-Item target/release/applio.exe bin/applio.exe
+          cargo build --release --locked -p applio-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/applio-update.exe bin/applio-update.exe
       - name: Build application update and bootstrap
-        run: python assets/build_update.py --output dist-update
+        run: .\bin\applio-update.exe --output dist-update
       - name: Attach update files to the release
         shell: bash
         env:

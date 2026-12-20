@@ -170,7 +170,7 @@ pub fn system_info(device: Device) -> Result<serde_json::Value> {
         gpus.push(json!({"index":0,"name":"Apple Silicon GPU (MPS)","vram_mib":null}));
     }
     Ok(
-        json!({"device":format!("{device:?}"),"cuda_devices":count,"mps":tch::utils::has_mps(),"gpus":gpus,
+        json!({"device":format!("{device:?}"),"audio_extensions":crate::audio::EXTENSIONS,"cuda_devices":count,"mps":tch::utils::has_mps(),"gpus":gpus,
         "rocm":is_rocm,"cuda_graphs":cfg!(cuda_graphs) && !is_rocm,"soxr":crate::audio::soxr::available(),"audio_device":cfg!(feature="audio-device"),"os":std::env::consts::OS,"arch":std::env::consts::ARCH,
         "root":settings::root(),"models":settings::models(),"logs":settings::logs()?,"config":settings::config_path()}),
     )

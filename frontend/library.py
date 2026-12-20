@@ -1,15 +1,14 @@
 """Gradio choices and custom embedder uploads shared by the voice tabs."""
 
 from collections import Counter
-import os
 from pathlib import Path
-import re
 import shutil
 import tempfile
 
 from frontend.applio_engine import get_speakers_id, query, speaker_ids, system_info
 
 _MODELS = Path(system_info()["models"])
+AUDIO_EXTENSIONS = tuple("." + ext for ext in system_info()["audio_extensions"])
 CUSTOM = _MODELS / "embedders" / "embedders_custom"
 CUSTOM_PRETRAINEDS = _MODELS / "pretraineds" / "custom"
 
@@ -33,17 +32,6 @@ def voice_choices(model=None):
     if "speakers_id" in files:
         return files, speaker_ids(files)
     return files, get_speakers_id(model)
-
-
-def match_index(model_file_value):
-    if model_file_value:
-        return query("catalog", pthPath=model_file_value)["matched"] or ""
-    return ""
-
-
-def extract_model_and_epoch(path):
-    match = re.match(r"(.+?)_(\d+)e_", Path(path).name)
-    return (match[1], int(match[2])) if match else ("", 0)
 
 
 def path_choices(paths):
@@ -77,5 +65,4 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
 
 
 def refresh_embedders_folders():
-    CUSTOM.mkdir(parents=True, exist_ok=True)
-    return sorted(os.path.relpath(p) for p in CUSTOM.rglob("*") if p.is_dir())
+    return query("custom_models")["embedders"]

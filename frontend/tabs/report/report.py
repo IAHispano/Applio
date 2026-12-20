@@ -1,5 +1,4 @@
 import os
-import sys
 import base64
 import pathlib
 import tempfile
@@ -8,7 +7,6 @@ import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
 

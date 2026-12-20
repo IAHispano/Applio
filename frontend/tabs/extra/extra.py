@@ -1,9 +1,5 @@
-import os
-import sys
 import gradio as gr
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.tabs.extra.sections.processing import processing_tab
 from frontend.tabs.extra.sections.analyzer import analyzer_tab

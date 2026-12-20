@@ -57,7 +57,7 @@ pub fn read_json(path: &Path) -> Result<Value> {
         .with_context(|| format!("invalid JSON in {}", path.display()))
 }
 pub fn read_object(path: &Path) -> Result<Value> {
-    if !path.exists() {
+    if !path.try_exists()? {
         return Ok(json!({}));
     }
     let v = read_json(path)?;
@@ -100,14 +100,24 @@ fn merge(dst: &mut Value, src: Value) {
         }
     }
 }
+fn defaults() -> Result<Value> {
+    Ok(serde_json::from_str(include_str!(
+        "../../assets/config_template.json"
+    ))?)
+}
 pub fn config() -> Result<Value> {
-    let mut data: Value = serde_json::from_str(include_str!("../../assets/config_template.json"))?;
     let path = config_path();
-    let mut preferences = if path.exists() {
-        read_object(&path)?
+    if path.try_exists()?
+        || env_path("APPLIO_CONFIG_FILE").is_some()
+        || env_path("APPLIO_CONFIG_DIR").is_some()
+    {
+        configured(read_object(&path)?)
     } else {
-        read_object(&root().join("assets/config.json"))?
-    };
+        configured(read_object(&root().join("assets/config.json"))?)
+    }
+}
+fn configured(mut preferences: Value) -> Result<Value> {
+    let mut data = defaults()?;
     if let Some(obj) = preferences.as_object_mut() {
         obj.remove("version");
     }
@@ -167,6 +177,31 @@ pub fn distinct_output(source: &Path, output: &Path) -> Result<()> {
     }
     Ok(())
 }
+/// Serialize read-modify-write across UI processes. The lock must stay
+/// separate from the config inode which atomic_write replaces.
+pub(crate) fn preferences(changes: Option<&Value>, initialize: bool) -> Result<Value> {
+    let path = config_path();
+    if changes.is_some() || initialize {
+        let lock = path.with_added_extension("lock");
+        parent(&lock)?;
+        let file = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(lock)?;
+        file.lock()?;
+        let mut current = read_object(&path)?;
+        if let Some(changes) = changes {
+            ensure!(changes.is_object(), "expected a settings object");
+            merge(&mut current, changes.clone());
+            write_json(&path, &current)?;
+        } else if !path.try_exists()? {
+            write_json(&path, &defaults()?)?;
+        }
+    }
+    Ok(json!({"settings":configured(read_object(&path)?)?}))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

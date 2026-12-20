@@ -1,12 +1,8 @@
-import os
-import sys
 import gradio as gr
 
 from frontend.i18n.i18n import I18nAuto
 import frontend.themes.loadThemes as loadThemes
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
 

@@ -36,6 +36,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force bin
           Copy-Item target/release/applio.exe bin/applio.exe
+          cargo build --release --locked -p applio-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item target/release/applio-update.exe bin/applio-update.exe
           .\env\python.exe -m pip install huggingface_hub
           .\env\python.exe core.py prerequisites --pretraineds-hifigan --models --exe
       - name: Seed update inventory
@@ -43,10 +46,10 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           .\env\python.exe -c "import json,os; v=json.load(open('assets/config_template.json'))['version']; assert os.environ['RELEASE_TAG'].removeprefix('v') == v, 'Tag/config version mismatch'"
-          .\env\python.exe assets/build_update.py --seed-install --output "$env:RUNNER_TEMP\applio-update-package"
+          .\bin\applio-update.exe --seed-install --output "$env:RUNNER_TEMP\applio-update-package"
       - name: Clean up unnecessary files
         run: |
-          Remove-Item -Path 'target', 'run-applio.sh', 'assets/scripts', '.gitignore', '.github', '.git' -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item -Path 'target', '.gitignore', '.github', '.git' -Recurse -Force -ErrorAction SilentlyContinue
           Get-ChildItem -Path . -Include __pycache__ -Recurse -Directory | Remove-Item -Force -Recurse -ErrorAction SilentlyContinue
       - name: Read version from config_template.json
         id: get-version

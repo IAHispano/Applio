@@ -13,6 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  updater:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: updater
+      - run: cargo test --locked -p applio-update
+      - name: Validate Windows package and bootstrap without LibTorch
+        run: |
+          cargo build --locked -p applio-update
+          New-Item -ItemType Directory -Force bin
+          Copy-Item target/debug/applio-update.exe bin/applio-update.exe
+          # Packaging only hashes the engine. Use a fixture in this isolated job.
+          Set-Content bin/applio.exe 'engine fixture'
+          .\bin\applio-update.exe --output dist-update --seed-install
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive dist-update/ApplioUpdater.zip bootstrap
+          Copy-Item -Recurse assets bootstrap/assets
+          Set-Content bootstrap/assets/config_template.json '{"version":"0.0.1"}'
+          $package = (Get-Item dist-update/ApplioUpdate-*.zip).FullName
+          .\bootstrap\run-updater.bat --check --package "$package"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
   cpu:
     runs-on: ubuntu-latest
     steps:
@@ -49,7 +74,7 @@ jobs:
           python - <<'PY'
           import sys
           from unittest.mock import patch
-          with patch("frontend.realtime.list_audio_device", return_value=([], [])), patch("requests.get", side_effect=RuntimeError("offline")):
+          with patch("frontend.realtime.list_audio_device", return_value=([], [])), patch("httpx.get", side_effect=RuntimeError("offline")):
               from frontend import app
               assert app.build_ui().config["dependencies"]
               assert "torch" not in sys.modules
@@ -98,3 +123,10 @@ jobs:
           with Worker("worker", "--device", "cpu"):
               pass
           PY
+      - name: Test standalone CPU CLI without Python on PATH
+        if: runner.os == 'Linux'
+        run: |
+          bash assets/scripts/package-cli.sh
+          tar -xzf dist/applio-cli-linux-*.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          PATH=/nonexistent ./applio-cli/applio system-info --json

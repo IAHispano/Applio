@@ -4,7 +4,6 @@ from frontend.library import (
     path_choices,
     get_files,
     voice_choices,
-    extract_model_and_epoch,
 )
 import gradio as gr
 import os
@@ -13,7 +12,6 @@ import time
 from frontend.preferences import read_preferences, save_preferences
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.applio_engine import Worker
 from frontend.realtime import AUDIO_SAMPLE_RATE, list_audio_device, resolve_sample_rate
@@ -675,9 +673,7 @@ def realtime_tab():
             description="Select the voice model and index used for realtime conversion.",
         ):
             with gr.Row():
-                model_choices = (
-                    sorted(names, key=extract_model_and_epoch) if names else []
-                )
+                model_choices = names if names else []
                 model_file = gr.Dropdown(
                     label=i18n("Voice Model"),
                     choices=path_choices(model_choices),
@@ -1393,11 +1389,7 @@ def realtime_tab():
                 choices, _ = voice_choices()
                 new_names, new_indexes = choices["model"], choices["index"]
                 return (
-                    gr.update(
-                        choices=path_choices(
-                            sorted(new_names, key=extract_model_and_epoch)
-                        )
-                    ),
+                    gr.update(choices=path_choices(new_names)),
                     gr.update(choices=path_choices(new_indexes)),
                 )
 
@@ -1420,11 +1412,7 @@ def realtime_tab():
                     list(output_choices.keys()),
                 )
                 return (
-                    gr.update(
-                        choices=path_choices(
-                            sorted(new_names, key=extract_model_and_epoch)
-                        )
-                    ),
+                    gr.update(choices=path_choices(new_names)),
                     gr.update(choices=path_choices(new_indexes)),
                     gr.update(choices=input_choices),
                     gr.update(choices=output_choices),

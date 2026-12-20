@@ -1,13 +1,11 @@
 import json
 import os
 import random
-import sys
 import traceback
 
 import gradio as gr
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_card
@@ -16,7 +14,6 @@ from frontend.tabs.inference.inference import (
     refresh_voices,
     create_folder_and_move_files,
     default_weight,
-    extract_model_and_epoch,
     filter_dropdowns,
     voice_choices,
     path_choices,
@@ -73,9 +70,7 @@ def tts_tab():
                 model_file = gr.Dropdown(
                     label=i18n("Voice Model"),
                     info=i18n("Select the voice model to use for the conversion."),
-                    choices=path_choices(
-                        sorted(files["model"], key=extract_model_and_epoch)
-                    ),
+                    choices=path_choices(files["model"]),
                     interactive=True,
                     value=default_weight,
                     allow_custom_value=True,

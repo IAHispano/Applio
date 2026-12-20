@@ -1,17 +1,11 @@
-import os
-import sys
-import json
 from pathlib import Path
-import requests
 import gradio as gr
 
-from frontend.library import CUSTOM_PRETRAINEDS, import_file
+from frontend.library import import_file
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.callbacks import run_download_script
-from frontend.applio_engine import call, format_title, get_logs_dir
+from frontend.applio_engine import query, call, format_title, get_logs_dir
 
 from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_card
@@ -44,34 +38,8 @@ def save_drop_model(dropbox):
     return None
 
 
-json_url = "https://huggingface.co/IAHispano/Applio/raw/main/pretrains.json"
-
-
 def fetch_pretrained_data():
-    cache = CUSTOM_PRETRAINEDS / "pretrains.json"
-    try:
-        data = json.loads(cache.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        if "APPLIO_OFFLINE" in os.environ:
-            return {}
-        try:
-            response = requests.get(json_url, timeout=(3, 5))
-            response.raise_for_status()
-            data = response.json()
-        except (requests.RequestException, ValueError) as error:
-            print(f"Pretrained catalog unavailable: {error}")
-            return {}
-        if isinstance(data, dict) and data:
-            try:
-                cache.parent.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps(data), encoding="utf-8")
-            except OSError as error:
-                print(f"Could not cache pretrained catalog: {error}")
-    if not isinstance(data, dict):
-        return {}
-    return {
-        name: rates for name, rates in data.items() if isinstance(rates, dict) and rates
-    }
+    return query("pretrained_catalog")["catalog"]
 
 
 def download_tab():

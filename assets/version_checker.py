@@ -1,7 +1,7 @@
 import os
 
 from packaging.version import InvalidVersion, Version
-import requests
+import httpx
 
 from frontend.preferences import read_preferences
 
@@ -15,11 +15,13 @@ def obtain_tag_name():
         return None
     url = "https://api.github.com/repos/IAHispano/Applio/releases/latest"
     try:
-        response = requests.get(url, timeout=(3, 5))
+        response = httpx.get(
+            url, timeout=httpx.Timeout(5, connect=3), follow_redirects=True
+        )
         response.raise_for_status()
         data = response.json()
         return data.get("tag_name") if isinstance(data, dict) else None
-    except (requests.RequestException, ValueError) as error:
+    except (httpx.HTTPError, ValueError) as error:
         print(f"Error obtaining online version: {error}")
         return None
 

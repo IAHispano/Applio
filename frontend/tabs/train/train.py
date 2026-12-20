@@ -1,5 +1,6 @@
 from frontend.library import (
     CUSTOM_PRETRAINEDS,
+    AUDIO_EXTENSIONS,
     import_file,
     create_folder_and_move_files,
     refresh_embedders_folders,
@@ -7,7 +8,6 @@ from frontend.library import (
 )
 import os
 import shutil
-import sys
 import zipfile
 from multiprocessing import cpu_count
 
@@ -19,107 +19,25 @@ from frontend.callbacks import (
     run_extract_script,
     run_index_script,
     run_preprocess_script,
-    run_prerequisites_script,
     run_train_script,
 )
 from frontend.applio_engine import get_gpu_info, get_number_of_gpus, max_vram_gpu
-from frontend.applio_engine import format_title, get_logs_dir
-from frontend.applio_engine import TrainingControl
+from frontend.applio_engine import format_title
+from frontend.applio_engine import TrainingControl, query
 
 i18n = I18nAuto()
 now_dir = os.getcwd()
-sys.path.append(now_dir)
-
-
-sup_audioext = {
-    "wav",
-    "mp3",
-    "flac",
-    "ogg",
-    "opus",
-    "m4a",
-    "mp4",
-    "aac",
-    "alac",
-    "wma",
-    "aiff",
-    "webm",
-    "ac3",
-}
-
-# Custom Pretraineds
-CUSTOM_PRETRAINEDS.mkdir(parents=True, exist_ok=True)
-
-
-def get_pretrained_list(suffix):
-    return [
-        os.path.join(dirpath, filename)
-        for dirpath, _, filenames in os.walk(CUSTOM_PRETRAINEDS)
-        for filename in filenames
-        if filename.lower().endswith(".pth") and suffix in filename
-    ]
-
-
-pretraineds_list_d = get_pretrained_list("D")
-pretraineds_list_g = get_pretrained_list("G")
 
 
 def refresh_custom_pretraineds():
-    return (
-        {
-            "choices": path_choices(sorted(get_pretrained_list("G"))),
-            "__type__": "update",
-        },
-        {
-            "choices": path_choices(sorted(get_pretrained_list("D"))),
-            "__type__": "update",
-        },
-    )
+    custom = query("custom_models")
+    return tuple(gr.update(choices=path_choices(custom[key])) for key in ("G", "D"))
 
 
-# Dataset Creator
-datasets_path = os.path.join(now_dir, "assets", "datasets")
-
-if not os.path.exists(datasets_path):
-    os.makedirs(datasets_path)
-
-datasets_path_relative = os.path.relpath(datasets_path, now_dir)
-
-
-def get_datasets_list():
-    return [
-        dirpath
-        for dirpath, _, filenames in os.walk(datasets_path_relative)
-        if any(filename.endswith(tuple(sup_audioext)) for filename in filenames)
-    ]
-
-
-def refresh_datasets():
-    return {"choices": path_choices(sorted(get_datasets_list())), "__type__": "update"}
-
-
-# Model Names
-models_path = get_logs_dir()
-
-
-def get_models_list():
-    return [
-        os.path.basename(dirpath)
-        for dirpath in os.listdir(models_path)
-        if os.path.isdir(os.path.join(models_path, dirpath))
-        and all(excluded not in dirpath for excluded in ["zips", "mute", "reference"])
-    ]
-
-
-def refresh_models():
-    return {"choices": sorted(get_models_list()), "__type__": "update"}
-
-
-# Refresh Models and Datasets
 def refresh_models_and_datasets():
-    return (
-        {"choices": sorted(get_models_list()), "__type__": "update"},
-        {"choices": path_choices(sorted(get_datasets_list())), "__type__": "update"},
+    files = query("training_files")
+    return gr.update(choices=files["models"]), gr.update(
+        choices=path_choices(files["datasets"])
     )
 
 
@@ -149,8 +67,7 @@ def save_drop_dataset_audio(dropbox, dataset_name):
         gr.Info(i18n("Please enter a valid dataset name. Please try again."))
         return None, None
     else:
-        file_extension = os.path.splitext(dropbox)[1][1:].lower()
-        if file_extension not in sup_audioext:
+        if not dropbox.lower().endswith(AUDIO_EXTENSIONS):
             gr.Info(
                 i18n(
                     "The file you dropped is not a valid audio file. Please try again."
@@ -173,66 +90,44 @@ def save_drop_dataset_audio(dropbox, dataset_name):
             return None, relative_dataset_path
 
 
-# Export
-def get_pth_list():
-    return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
-        for dirpath, _, filenames in os.walk(models_path)
-        for filename in filenames
-        if filename.endswith(".pth")
-    ]
-
-
-def get_index_list():
-    return [
-        os.path.relpath(os.path.join(dirpath, filename), now_dir)
-        for dirpath, _, filenames in os.walk(models_path)
-        for filename in filenames
-        if filename.endswith(".index") and "trained" not in filename
-    ]
-
-
 def refresh_pth_and_index_list():
-    return (
-        {"choices": path_choices(sorted(get_pth_list())), "__type__": "update"},
-        {"choices": path_choices(sorted(get_index_list())), "__type__": "update"},
+    files = query("training_files", exportsOnly=True)
+    return tuple(
+        gr.update(choices=path_choices(files[key])) for key in ("pth", "index")
     )
 
 
-# Export Pth and Index Files
-def export_pth(pth_path):
-    allowed_paths = get_pth_list()
-    normalized_allowed_paths = [
-        os.path.abspath(os.path.join(now_dir, p)) for p in allowed_paths
-    ]
-    normalized_pth_path = os.path.abspath(os.path.join(now_dir, pth_path))
-
-    if normalized_pth_path in normalized_allowed_paths:
-        return pth_path
-    else:
-        print(f"Attempted to export invalid pth path: {pth_path}")
-        return None
+def _export(path, kind, files=None):
+    if path:
+        requested = os.path.abspath(path)
+        return next(
+            (
+                p
+                for p in (files or query("training_files", exportsOnly=True))[kind]
+                if os.path.abspath(p) == requested
+            ),
+            None,
+        )
 
 
-def export_index(index_path):
-    allowed_paths = get_index_list()
-    normalized_allowed_paths = [
-        os.path.abspath(os.path.join(now_dir, p)) for p in allowed_paths
-    ]
-    normalized_index_path = os.path.abspath(os.path.join(now_dir, index_path))
+def export_pth(path):
+    return _export(path, "pth")
 
-    if normalized_index_path in normalized_allowed_paths:
-        return index_path
-    else:
-        print(f"Attempted to export invalid index path: {index_path}")
-        return None
+
+def export_index(path):
+    return _export(path, "index")
 
 
 # Upload to Google Drive
 def upload_to_google_drive(pth_path, index_path, model_name):
-    if not os.path.exists(os.path.join(models_path, model_name)):
+    files = query("training_files", exportsOnly=True)
+    if model_name not in files["models"]:
         return gr.Info(i18n("Model folder not found."))
-    if not pth_path or not os.path.exists(pth_path):
+    pth_path, index_path = (
+        _export(pth_path, "pth", files),
+        _export(index_path, "index", files),
+    )
+    if not pth_path:
         return gr.Info(i18n(".pth not found."))
     try:
         zip_path = f"{model_name}.zip"
@@ -293,6 +188,8 @@ def _run_training_step(queue_state, stage, operation, args):
 
 # Train Tab
 def train_tab():
+    custom = query("custom_models")
+    files = query("training_files")
     # Each session keeps its failure state; all sessions share one FIFO resource
     # queue so preprocessing, extraction and training never overlap.
     queue_state = gr.State({})
@@ -327,7 +224,7 @@ def train_tab():
                 model_name = gr.Dropdown(
                     label=i18n("Model Name"),
                     info=i18n("Name of the new model."),
-                    choices=get_models_list(),
+                    choices=files["models"],
                     value="my-project",
                     interactive=True,
                     allow_custom_value=True,
@@ -408,7 +305,7 @@ def train_tab():
             label=i18n("Dataset Path"),
             info=i18n("Path to the dataset folder."),
             # placeholder=i18n("Enter dataset path"),
-            choices=path_choices(get_datasets_list()),
+            choices=path_choices(files["datasets"]),
             allow_custom_value=True,
             interactive=True,
         )
@@ -741,7 +638,7 @@ def train_tab():
                             info=i18n(
                                 "Select the custom pretrained model for the generator."
                             ),
-                            choices=path_choices(sorted(pretraineds_list_g)),
+                            choices=path_choices(custom["G"]),
                             interactive=True,
                             allow_custom_value=True,
                         )
@@ -750,7 +647,7 @@ def train_tab():
                             info=i18n(
                                 "Select the custom pretrained model for the discriminator."
                             ),
-                            choices=path_choices(sorted(pretraineds_list_d)),
+                            choices=path_choices(custom["D"]),
                             interactive=True,
                             allow_custom_value=True,
                         )
@@ -868,7 +765,7 @@ def train_tab():
                 pth_dropdown_export = gr.Dropdown(
                     label=i18n("Pth file"),
                     info=i18n("Select the pth file to be exported"),
-                    choices=path_choices(get_pth_list()),
+                    choices=path_choices(files["pth"]),
                     value=None,
                     interactive=True,
                     allow_custom_value=True,
@@ -883,7 +780,7 @@ def train_tab():
                 index_dropdown_export = gr.Dropdown(
                     label=i18n("Index File"),
                     info=i18n("Select the index file to be exported"),
-                    choices=path_choices(get_index_list()),
+                    choices=path_choices(files["index"]),
                     value=None,
                     interactive=True,
                     allow_custom_value=True,
@@ -907,23 +804,6 @@ def train_tab():
                     return gr.update(visible=pretrained), gr.update(visible=False)
                 else:
                     return gr.update(visible=pretrained), gr.update(visible=pretrained)
-
-            def download_prerequisites():
-                gr.Info(
-                    i18n(
-                        "Checking for prerequisites with pitch guidance... Missing files will be downloaded. If you already have them, this step will be skipped."
-                    )
-                )
-                run_prerequisites_script(
-                    pretraineds_hifigan=True,
-                    models=False,
-                    exe=False,
-                )
-                gr.Info(
-                    i18n(
-                        "Prerequisites check complete. Missing files were downloaded, and you may now start preprocessing."
-                    )
-                )
 
             def toggle_visible_embedder_custom(embedder_model):
                 if embedder_model == "custom":

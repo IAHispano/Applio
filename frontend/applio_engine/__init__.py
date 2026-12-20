@@ -464,9 +464,20 @@ def close_control():
 
 
 def query(command, **params):
-    """Keep read-only UI requests independent of batches and inference cancellation."""
+    """Keep UI requests independent of batches and inference cancellation."""
     global _control
-    if command not in ("catalog", "system_info", "model_information", "devices"):
+    if command not in (
+        "catalog",
+        "system_info",
+        "model_information",
+        "devices",
+        "preferences",
+        "custom_models",
+        "training_files",
+        "audio_files",
+        "preset",
+        "pretrained_catalog",
+    ):
         raise ValueError(f"Unknown UI query: {command}")
     with _control_lock:
         if _control is None or _control.process.poll() is not None:

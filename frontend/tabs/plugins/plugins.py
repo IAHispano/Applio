@@ -1,4 +1,3 @@
-import os, sys
 import gradio as gr
 import importlib.util
 import frontend.tabs.plugins.plugins_core as plugins_core
@@ -7,8 +6,6 @@ from frontend.i18n.i18n import I18nAuto
 
 i18n = I18nAuto()
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 plugins_core.check_new_folders()
 

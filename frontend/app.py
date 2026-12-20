@@ -1,14 +1,10 @@
-# Make sure the config file exists
 import os
+import subprocess
 import sys
 
-# We need the CWD for finding the config file, but while we're at it, add it to sys.path
 now_dir = os.getcwd()
-sys.path.append(now_dir)
-
-from assets.updater import ensure_not_updating
-
-ensure_not_updating(now_dir)
+if sys.platform == "win32" and os.path.isfile("bin/applio-update.exe"):
+    subprocess.run(["bin/applio-update.exe", "--guard"], check=True)
 
 from frontend.terminal import start_capture
 

@@ -62,6 +62,8 @@ On Debian or Ubuntu, install the compiler and system libraries with `sudo apt in
 
 After pulling updates, rerun the installer to keep Gradio and the engine in sync.
 
+For a **compiled Windows installation**, close Applio and run `run-updater.bat`. If your installation predates the native updater, extract `ApplioUpdater.zip` from the [latest release](https://github.com/IAHispano/Applio/releases/latest) into the Applio folder first. Use `run-updater.bat --check` to check availability or `run-updater.bat --rollback` to restore the previous code and settings. Rollback leaves Python packages at their installed versions.
+
 ### Hardware and storage
 
 - **NVIDIA** — The installer selects a PyTorch runtime automatically. Use `cli system-info` to check the selected device and CUDA graph support.
@@ -88,6 +90,15 @@ Replace the example paths with your own files. On Windows, use `run-applio.bat c
 ```
 
 Use `--index-path logs/voice/voice.index` to enable retrieval. Batch conversion skips existing outputs. Add `--json` for machine-readable results on stdout and progress on stderr.
+
+<details>
+<summary>Package a standalone Linux CPU CLI</summary>
+
+On the build machine, activate a separate environment with the CPU-only versions of the packages in `requirements-engine.txt`. Run `bash assets/scripts/package-cli.sh` from the repository root. The archive in `dist/` includes the headless engine, validation fixtures, LibTorch and ONNX Runtime.
+
+Extract the archive on a compatible Linux system with Bash, Fontconfig and FFmpeg. Run `./applio-cli/applio system-info`. No Python interpreter, virtual environment or Gradio installation is needed on that machine. Use the regular installation for GPU acceleration, local audio devices and TensorBoard.
+
+</details>
 
 <details>
 <summary>Build and install the Python client</summary>

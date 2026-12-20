@@ -36,3 +36,5 @@ __pycache__/
 *.egg-info/
 .ruff_cache/
 .pytest_cache/
+
+/assets/config.json.lock

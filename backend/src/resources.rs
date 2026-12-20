@@ -9,6 +9,42 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const BASE: &str = "https://huggingface.co/IAHispano/Applio/resolve/main/Resources";
+/// A missing optional catalog should not prevent offline startup.
+pub(crate) fn pretrained_catalog() -> serde_json::Value {
+    let path = settings::models().join("pretraineds/custom/pretrains.json");
+    let mut data = settings::read_json(&path).unwrap_or_default();
+    if !data.is_object() && std::env::var_os("APPLIO_OFFLINE").is_none() {
+        let get = || -> Result<serde_json::Value> {
+            let mut response = http()
+                .get("https://huggingface.co/IAHispano/Applio/raw/main/pretrains.json")
+                .config()
+                .timeout_global(Some(Duration::from_secs(8)))
+                .build()
+                .call()?;
+            Ok(response
+                .body_mut()
+                .with_config()
+                .limit(2 << 20)
+                .read_json()?)
+        };
+        match get() {
+            Ok(value) if value.is_object() => {
+                data = value;
+                if let Err(e) = settings::write_json(&path, &data) {
+                    eprintln!("Cannot cache pretrained catalog: {e}");
+                }
+            }
+            Err(e) => eprintln!("Pretrained catalog unavailable: {e}"),
+            _ => (),
+        }
+    }
+    if let Some(map) = data.as_object_mut() {
+        map.retain(|_, rates| rates.as_object().is_some_and(|m| !m.is_empty()));
+    } else {
+        data = json!({})
+    }
+    json!({"catalog":data})
+}
 
 pub fn sha256(path: &Path) -> Result<String> {
     let mut hash = Sha256::new();

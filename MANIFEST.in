@@ -1,3 +1,5 @@
+include backend/updater/Cargo.toml
+recursive-include backend/updater/src *.rs
 include .cargo/config.toml Cargo.lock Cargo.toml backend/Cargo.toml backend/build.rs
 recursive-include backend/src *.rs *.cpp
 recursive-include backend/configs *.json

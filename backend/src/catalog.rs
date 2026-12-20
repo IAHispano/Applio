@@ -81,6 +81,157 @@ fn best<'a>(model: &Path, indices: &'a [PathBuf]) -> Option<&'a PathBuf> {
     }
 }
 
+fn voice_key(path: &Path) -> (String, u64) {
+    static EPOCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)_([0-9]+)e_").unwrap());
+    EPOCH
+        .captures(stem(path))
+        .map(|c| (c[1].to_owned(), c[2].parse().unwrap_or(u64::MAX)))
+        .unwrap_or_default()
+}
+
+fn visible(entry: &walkdir::DirEntry) -> bool {
+    let name = entry.file_name().to_string_lossy();
+    !name.starts_with(".tmp") && name != ".onnx-cache" && !name.starts_with(".onnx-export-")
+}
+
+pub(crate) fn training_files(exports_only: bool) -> Result<Value> {
+    use std::collections::BTreeSet;
+    let root = settings::root();
+    let logs = settings::logs()?;
+    let mut models = BTreeSet::new();
+    let mut voices = BTreeSet::new();
+    let mut indices = BTreeSet::new();
+    for entry in WalkDir::new(logs)
+        .into_iter()
+        .filter_entry(visible)
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy();
+        if entry.depth() == 1
+            && entry.file_type().is_dir()
+            && !["zips", "mute", "reference"]
+                .iter()
+                .any(|key| name.contains(key))
+        {
+            models.insert(name.into_owned());
+        } else if entry.file_type().is_file() {
+            let path = entry.path().strip_prefix(&root).unwrap_or(entry.path());
+            if name.ends_with(".pth") {
+                voices.insert(path.to_owned());
+            } else if name.ends_with(".index") && !name.contains("trained") {
+                indices.insert(path.to_owned());
+            }
+        }
+    }
+    if exports_only {
+        return Ok(json!({"models":models,"pth":voices,"index":indices}));
+    }
+    let mut datasets = BTreeSet::new();
+    for entry in WalkDir::new(root.join("assets/datasets"))
+        .into_iter()
+        .flatten()
+    {
+        if entry.file_type().is_file()
+            && crate::audio::supported(entry.path())
+            && let Some(parent) = entry.path().parent()
+        {
+            datasets.insert(parent.strip_prefix(&root).unwrap_or(parent).to_owned());
+        }
+    }
+    Ok(json!({"models":models,"datasets":datasets,"pth":voices,"index":indices}))
+}
+
+pub(crate) fn custom_models() -> Value {
+    let root = settings::root();
+    let models = settings::models();
+    let mut generators = Vec::new();
+    let mut discriminators = Vec::new();
+    for file in WalkDir::new(models.join("pretraineds/custom"))
+        .into_iter()
+        .filter_entry(visible)
+        .flatten()
+    {
+        if !file.file_type().is_file()
+            || !file
+                .path()
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("pth"))
+        {
+            continue;
+        }
+        let name = file.file_name().to_string_lossy();
+        if name.contains('G') {
+            generators.push(file.path().to_owned());
+        }
+        if name.contains('D') {
+            discriminators.push(file.path().to_owned());
+        }
+    }
+    let mut embedders = WalkDir::new(models.join("embedders/embedders_custom"))
+        .min_depth(1)
+        .into_iter()
+        .filter_entry(visible)
+        .flatten()
+        .filter(|e| e.file_type().is_dir())
+        .map(|e| e.path().strip_prefix(&root).unwrap_or(e.path()).to_owned())
+        .collect::<Vec<_>>();
+    generators.sort();
+    discriminators.sort();
+    embedders.sort();
+    json!({"G":generators,"D":discriminators,"embedders":embedders})
+}
+
+pub(crate) fn audio_files() -> Value {
+    let root = settings::root();
+    let mut files = WalkDir::new(root.join("assets/audios"))
+        .max_depth(1)
+        .into_iter()
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_file()
+                && crate::audio::supported(e.path())
+                && !e.file_name().to_string_lossy().contains("_output")
+        })
+        .map(|e| e.path().strip_prefix(&root).unwrap_or(e.path()).to_owned())
+        .collect::<Vec<_>>();
+    files.sort();
+    json!({"files":files})
+}
+
+pub(crate) fn preset(folder: &str, name: Option<&Path>, values: Option<&Value>) -> Result<Value> {
+    use anyhow::ensure;
+    ensure!(
+        matches!(folder, "presets" | "formant_shift"),
+        "unknown preset folder"
+    );
+    let dir = settings::root().join("assets").join(folder);
+    ensure!(!dir.is_symlink(), "invalid preset directory");
+    if let Some(name) = name {
+        let name = name.to_string_lossy();
+        settings::validate_name(&name)?;
+        let path = dir.join(format!("{name}.json"));
+        ensure!(!path.is_symlink(), "invalid preset path");
+        if let Some(data) = values {
+            ensure!(folder == "presets" && data.is_object(), "invalid preset");
+            settings::write_json(&path, data)?;
+            return Ok(json!({}));
+        }
+        let data = settings::read_json(&path)?;
+        ensure!(data.is_object(), "invalid preset contents");
+        return Ok(json!({"values":data}));
+    }
+    ensure!(values.is_none(), "missing preset name");
+    let mut names = WalkDir::new(dir)
+        .max_depth(1)
+        .into_iter()
+        .flatten()
+        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|s| s == "json"))
+        .map(|e| stem(e.path()).to_owned())
+        .collect::<Vec<_>>();
+    names.sort();
+    Ok(json!({"names":names}))
+}
+
 pub fn list(model: Option<&Path>) -> Result<Value> {
     let dir = settings::logs()?;
     let root = settings::root();
@@ -89,10 +240,7 @@ pub fn list(model: Option<&Path>) -> Result<Value> {
         for entry in WalkDir::new(dir)
             .follow_links(true)
             .into_iter()
-            .filter_entry(|e| {
-                let s = e.file_name().to_string_lossy().to_lowercase();
-                s != ".onnx-cache" && !s.starts_with(".onnx-export-")
-            })
+            .filter_entry(visible)
             .flatten()
             .filter(|e| e.file_type().is_file())
         {
@@ -128,6 +276,7 @@ pub fn list(model: Option<&Path>) -> Result<Value> {
         }
     }
     voices.sort();
+    voices.sort_by_cached_key(|p| voice_key(p));
     indices.sort();
     let matched = model.and_then(|m| best(m.strip_prefix(&root).unwrap_or(m), &indices));
     Ok(json!({"model":voices,"index":indices,"matched":matched}))

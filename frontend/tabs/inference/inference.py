@@ -1,16 +1,16 @@
 from frontend.library import (
+    import_file,
+    AUDIO_EXTENSIONS,
     create_folder_and_move_files,
     refresh_embedders_folders,
     path_choices,
     get_files,
     voice_choices,
-    extract_model_and_epoch,
 )
 import datetime
 import json
 import os
 import shutil
-import sys
 import traceback
 
 import gradio as gr
@@ -18,7 +18,7 @@ import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_header
 from frontend.callbacks import run_batch_infer_script, run_infer_script
-from frontend.applio_engine import format_title
+from frontend.applio_engine import format_title, query
 from frontend.tabs.settings.sections.filter import (
     get_filter_trigger,
     load_config_filter,
@@ -28,50 +28,20 @@ from frontend.tabs.settings.sections.restart import stop_infer
 i18n = I18nAuto()
 
 now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 audio_root = os.path.join(now_dir, "assets", "audios")
-PRESETS_DIR = os.path.join(now_dir, "assets", "presets")
-FORMANTSHIFT_DIR = os.path.join(now_dir, "assets", "formant_shift")
+PRESETS_DIR = "presets"
+FORMANTSHIFT_DIR = "formant_shift"
 
 audio_root_relative = os.path.relpath(audio_root, now_dir)
 
-sup_audioext = {
-    "wav",
-    "mp3",
-    "flac",
-    "ogg",
-    "opus",
-    "m4a",
-    "mp4",
-    "aac",
-    "alac",
-    "wma",
-    "aiff",
-    "webm",
-    "ac3",
-}
-
-
 default_weight = next(iter(get_files("model")), None)
 
-audio_paths = [
-    os.path.join(root, name)
-    for root, _, files in os.walk(audio_root_relative, topdown=False)
-    for name in files
-    if name.endswith(tuple(sup_audioext))
-    and root == audio_root_relative
-    and "_output" not in name
-]
-
-custom_embedders = refresh_embedders_folders()
+audio_paths = query("audio_files")["files"]
 
 
 def update_sliders(preset):
-    with open(
-        os.path.join(PRESETS_DIR, f"{preset}.json"), "r", encoding="utf-8"
-    ) as json_file:
-        values = json.load(json_file)
+    values = query("preset", folder=PRESETS_DIR, name=preset)["values"]
     return (
         values["pitch"],
         values["index_rate"],
@@ -83,19 +53,11 @@ def update_sliders(preset):
 
 
 def update_sliders_formant(preset):
-    with open(
-        os.path.join(FORMANTSHIFT_DIR, f"{preset}.json"), "r", encoding="utf-8"
-    ) as json_file:
-        values = json.load(json_file)
+    values = query("preset", folder=FORMANTSHIFT_DIR, name=preset)["values"]
     return (
         values["formant_qfrency"],
         values["formant_timbre"],
     )
-
-
-def export_presets(presets, file_path):
-    with open(file_path, "w", encoding="utf-8") as json_file:
-        json.dump(presets, json_file, ensure_ascii=False, indent=4)
 
 
 def import_presets(file_path):
@@ -127,12 +89,10 @@ def export_presets_button(
     cleanup_strength=12,
 ):
     if preset_name:
-        file_path = os.path.join(PRESETS_DIR, f"{preset_name}.json")
         presets_data = get_presets_data(
             pitch, index_rate, rms_mix_rate, protect, cleanup_mode, cleanup_strength
         )
-        with open(file_path, "w", encoding="utf-8") as json_file:
-            json.dump(presets_data, json_file, ensure_ascii=False, indent=4)
+        query("preset", folder=PRESETS_DIR, name=preset_name, values=presets_data)
         return "Export successful"
     return "Export cancelled"
 
@@ -149,7 +109,7 @@ def import_presets_button(file_path):
 
 
 def list_json_files(directory):
-    return [f.rsplit(".", 1)[0] for f in os.listdir(directory) if f.endswith(".json")]
+    return query("preset", folder=directory)["names"]
 
 
 def refresh_presets():
@@ -173,15 +133,7 @@ def refresh_voices(model, filter_text):
 
 def change_choices(model, filter_text):
     models, indexes, speakers = refresh_voices(model, filter_text)
-    audio_paths = [
-        os.path.join(root, name)
-        for root, _, files in os.walk(audio_root_relative, topdown=False)
-        for name in files
-        if name.endswith(tuple(sup_audioext))
-        and root == audio_root_relative
-        and "_output" not in name
-    ]
-
+    audio_paths = query("audio_files")["files"]
     return (
         models,
         indexes,
@@ -208,10 +160,7 @@ def save_to_wav2(upload_audio):
     formated_name = format_title(os.path.basename(file_path))
     target_path = os.path.join(audio_root_relative, formated_name)
 
-    if os.path.exists(target_path):
-        os.remove(target_path)
-
-    shutil.copy(file_path, target_path)
+    import_file(file_path, target_path)
     return target_path, output_path_fn(target_path)
 
 
@@ -219,7 +168,7 @@ def delete_outputs():
     gr.Info(i18n("Outputs cleared!"))
     for root, _, files in os.walk(audio_root_relative, topdown=False):
         for name in files:
-            if name.endswith(tuple(sup_audioext)) and name.__contains__("_output"):
+            if name.lower().endswith(AUDIO_EXTENSIONS) and "_output" in name:
                 os.remove(os.path.join(root, name))
 
 
@@ -235,7 +184,7 @@ def filter_dropdowns(filter_text):
 
 def _filter_files(files, filter_text):
     ft = (filter_text or "").lower()
-    all_models = sorted(files["model"], key=extract_model_and_epoch)
+    all_models = files["model"]
     all_indexes = files["index"]
     filtered_models = [m for m in all_models if ft in m.lower()]
     filtered_indexes = [i for i in all_indexes if ft in i.lower()]
@@ -276,9 +225,7 @@ def inference_tab():
                     model_file = gr.Dropdown(
                         label=i18n("Voice Model"),
                         info=i18n("Select the voice model to use for the conversion."),
-                        choices=path_choices(
-                            sorted(files["model"], key=extract_model_and_epoch)
-                        ),
+                        choices=path_choices(files["model"]),
                         value=default_weight,
                         interactive=True,
                         allow_custom_value=True,

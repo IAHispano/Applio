@@ -1,5 +1,6 @@
 [workspace]
-members = ["backend"]
+members = ["backend", "backend/updater"]
+default-members = ["backend"]
 resolver = "3"
 
 [profile.dev]

@@ -1,9 +1,5 @@
-import os
-import sys
 import gradio as gr
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.callbacks import run_model_information_script
 from frontend.i18n.i18n import I18nAuto
