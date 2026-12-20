@@ -188,6 +188,11 @@ impl Audio {
                 .min_by_key(|r| self.rate.abs_diff(*r))
                 .unwrap();
             cmd.arg("-ar").arg(rate.to_string());
+            // FFmpeg 8's default mono AAC rate can produce large transient
+            // overshoots. Keep its default for low rates with smaller frames.
+            if codec == "aac" && rate >= 24000 {
+                cmd.args(["-b:a", "128k"]);
+            }
         }
         checked(cmd.arg(&output))?;
         std::fs::rename(output, path)?;
@@ -280,7 +285,13 @@ mod tests {
                 "{ext}"
             );
             assert!((decoded.duration() - audio.duration()).abs() < 0.1, "{ext}");
-            assert!((peak(&decoded.samples) - 0.5).abs() < 0.1, "{ext}");
+            let amplitude = peak(&decoded.samples);
+            assert!((amplitude - 0.5).abs() < 0.1, "{ext} peak {amplitude}");
+            // Check sustained gain separately from encoder delay and padding.
+            let margin = decoded.rate as usize / 10;
+            let body = &decoded.samples[margin..decoded.samples.len() - margin];
+            let rms = (body.iter().map(|x| x * x).sum::<f32>() / body.len() as f32).sqrt();
+            assert!((rms - 0.5 / 2f32.sqrt()).abs() < 0.035, "{ext} RMS {rms}");
         }
         Ok(())
     }
