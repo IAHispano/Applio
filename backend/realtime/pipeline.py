@@ -951,6 +951,26 @@ def create_pipeline(
     """
 
     vc = RealtimeVoiceConverter(model_path, device=device)
+    if getattr(vc, "architecture", "rvc") == "hsvc" and isinstance(getattr(vc, "cpt", None), dict):
+        expected_embedder = vc.cpt.get("embedder_model")
+        _known_embedders = {
+            "contentvec",
+            "spin",
+            "spin-v2",
+            "chinese-hubert-base",
+            "japanese-hubert-base",
+            "korean-hubert-base",
+        }
+        if (
+            expected_embedder in _known_embedders
+            and embedder_model != "custom"
+            and embedder_model != expected_embedder
+        ):
+            print(
+                f"[HSVC Realtime] Auto-selecting checkpoint embedder '{expected_embedder}' "
+                f"(overriding selected '{embedder_model}')."
+            )
+            embedder_model = expected_embedder
     index = IndexWrapper(
         (index_path or "")
         .strip()

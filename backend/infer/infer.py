@@ -236,7 +236,25 @@ class VoiceConverter:
                 if isinstance(self.cpt, dict)
                 else "contentvec"
             )
-            if expected_embedder and embedder_model != expected_embedder:
+            _known_embedders = {
+                "contentvec",
+                "spin",
+                "spin-v2",
+                "chinese-hubert-base",
+                "japanese-hubert-base",
+                "korean-hubert-base",
+            }
+            if (
+                expected_embedder in _known_embedders
+                and embedder_model != "custom"
+                and embedder_model != expected_embedder
+            ):
+                print(
+                    f"[HSVC] Auto-selecting checkpoint embedder '{expected_embedder}' "
+                    f"(overriding selected '{embedder_model}' to prevent feature mismatch)."
+                )
+                embedder_model = expected_embedder
+            elif expected_embedder and embedder_model != expected_embedder:
                 print(
                     f"[Warning] HSVC checkpoint expects embedder '{expected_embedder}', "
                     f"but '{embedder_model}' was selected; mismatched embedders can cause garbled output."
