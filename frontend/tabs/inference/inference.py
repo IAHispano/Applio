@@ -3,7 +3,7 @@ from frontend.library import (
     refresh_embedders_folders,
     path_choices,
     get_files,
-    match_index,
+    voice_choices,
     extract_model_and_epoch,
 )
 import datetime
@@ -18,7 +18,7 @@ import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_header
 from frontend.callbacks import run_batch_infer_script, run_infer_script
-from frontend.applio_engine import format_title, get_speakers_id
+from frontend.applio_engine import format_title
 from frontend.tabs.settings.sections.filter import (
     get_filter_trigger,
     load_config_filter,
@@ -166,15 +166,13 @@ def output_path_fn(input_audio_path):
     return output_path
 
 
-def change_choices(model):
-    if model:
-        speakers = get_speakers_id(model)
-    else:
-        speakers = [0]
+def refresh_voices(model, filter_text):
+    files, speakers = voice_choices(model)
+    return (*_filter_files(files, filter_text), gr.update(choices=speakers))
 
-    models_list = sorted(get_files("model"))
-    indexes_list = sorted(get_files("index"))
 
+def change_choices(model, filter_text):
+    models, indexes, speakers = refresh_voices(model, filter_text)
     audio_paths = [
         os.path.join(root, name)
         for root, _, files in os.walk(audio_root_relative, topdown=False)
@@ -185,25 +183,11 @@ def change_choices(model):
     ]
 
     return (
-        {"choices": path_choices(models_list), "__type__": "update"},
-        {"choices": path_choices(indexes_list), "__type__": "update"},
-        {"choices": path_choices(sorted(audio_paths)), "__type__": "update"},
-        {
-            "choices": (
-                sorted(speakers)
-                if speakers is not None and isinstance(speakers, (list, tuple))
-                else [0]
-            ),
-            "__type__": "update",
-        },
-        {
-            "choices": (
-                sorted(speakers)
-                if speakers is not None and isinstance(speakers, (list, tuple))
-                else [0]
-            ),
-            "__type__": "update",
-        },
+        models,
+        indexes,
+        gr.update(choices=path_choices(sorted(audio_paths))),
+        speakers,
+        speakers,
     )
 
 
@@ -245,9 +229,14 @@ def refresh_formant():
 
 
 def filter_dropdowns(filter_text):
+    files, _ = voice_choices()
+    return _filter_files(files, filter_text)
+
+
+def _filter_files(files, filter_text):
     ft = (filter_text or "").lower()
-    all_models = sorted(get_files("model"), key=extract_model_and_epoch)
-    all_indexes = sorted(get_files("index"))
+    all_models = sorted(files["model"], key=extract_model_and_epoch)
+    all_indexes = files["index"]
     filtered_models = [m for m in all_models if ft in m.lower()]
     filtered_indexes = [i for i in all_indexes if ft in i.lower()]
     return (
@@ -267,6 +256,7 @@ def update_filter_visibility(_):
 
 # Inference tab
 def inference_tab():
+    files, speakers = voice_choices(default_weight)
     trigger = get_filter_trigger()
     with gr.Column(scale=0, min_width=0, elem_id="applio-conversion-top"):
         with gr.Column(
@@ -287,7 +277,7 @@ def inference_tab():
                         label=i18n("Voice Model"),
                         info=i18n("Select the voice model to use for the conversion."),
                         choices=path_choices(
-                            sorted(get_files("model"), key=extract_model_and_epoch)
+                            sorted(files["model"], key=extract_model_and_epoch)
                         ),
                         value=default_weight,
                         interactive=True,
@@ -297,8 +287,8 @@ def inference_tab():
                     index_file = gr.Dropdown(
                         label=i18n("Index File"),
                         info=i18n("Select the index file to use for the conversion."),
-                        choices=path_choices(sorted(get_files("index"))),
-                        value=match_index(default_weight),
+                        choices=path_choices(files["index"]),
+                        value=files["matched"] or "",
                         interactive=True,
                         allow_custom_value=True,
                     )
@@ -312,6 +302,7 @@ def inference_tab():
             )
             filter_box_inf.blur(
                 fn=filter_dropdowns,
+                queue=False,
                 inputs=[filter_box_inf],
                 outputs=[model_file, index_file],
             )
@@ -336,11 +327,6 @@ def inference_tab():
                     ),
                     inputs=[],
                     outputs=[model_file, index_file],
-                )
-                model_file.select(
-                    fn=lambda model_file_value: match_index(model_file_value),
-                    inputs=[model_file],
-                    outputs=[index_file],
                 )
         with gr.Column(scale=0, min_width=0, elem_classes="applio-card"):
             step_header(
@@ -451,7 +437,7 @@ def inference_tab():
                             info=i18n(
                                 "Select the speaker ID to use for the conversion."
                             ),
-                            choices=get_speakers_id(model_file.value),
+                            choices=speakers,
                             value=0,
                             interactive=True,
                         )
@@ -821,7 +807,7 @@ def inference_tab():
                             info=i18n(
                                 "Select the speaker ID to use for the conversion."
                             ),
-                            choices=get_speakers_id(model_file.value),
+                            choices=speakers,
                             value=0,
                             interactive=True,
                         )
@@ -1197,14 +1183,24 @@ def inference_tab():
         inputs=[autotune_batch],
         outputs=[autotune_strength_batch],
     )
+
+    def select_voice(model):
+        choices, ids = voice_choices(model)
+        speaker = gr.update(choices=ids, value=0)
+        return choices["matched"] or "", speaker, speaker.copy()
+
+    model_file.select(
+        fn=select_voice,
+        inputs=[model_file],
+        outputs=[index_file, sid, sid_batch],
+        queue=False,
+        trigger_mode="always_last",
+    )
     refresh_button.click(
         fn=change_choices,
-        inputs=[model_file],
+        inputs=[model_file, filter_box_inf],
         outputs=[model_file, index_file, audio, sid, sid_batch],
-    ).then(
-        fn=filter_dropdowns,
-        inputs=[filter_box_inf],
-        outputs=[model_file, index_file],
+        queue=False,
     )
     audio.change(
         fn=output_path_fn,

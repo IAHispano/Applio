@@ -1,6 +1,7 @@
 """Python client for Applio’s Rust CLI and persistent workers."""
 
 import atexit
+import base64
 import codecs
 from collections import deque
 from functools import lru_cache
@@ -228,7 +229,8 @@ class Worker:
         self._reader = threading.Thread(target=self._read, daemon=True)
         self._reader.start()
         try:
-            if self._receive(timeout=120).get("type") != "ready":
+            self.ready = self._receive(timeout=120)
+            if self.ready.get("type") != "ready":
                 raise EngineError("Unexpected response from Applio worker")
         except BaseException:
             self.close()
@@ -243,8 +245,24 @@ class Worker:
     def _read(self):
         try:
             with self.process.stdout:
-                for line in self.process.stdout:
+                # Headers and binary payloads share one buffered reader. Text
+                # decoding/newline translation would corrupt float32 samples.
+                stream = self.process.stdout.buffer
+                for line in stream:
                     message = json.loads(line)
+                    if message["type"] == "audio" and "pcm_bytes" in message:
+                        size = message.pop("pcm_bytes")
+                        if (
+                            not isinstance(size, int)
+                            or not 0 < size <= 192000 * 4
+                            or size % 4
+                        ):
+                            self.terminate()
+                            return
+                        audio = stream.read(size)
+                        if len(audio) != size:
+                            return
+                        message["audio"] = audio
                     if message["type"] == "latency":
                         self.latency = message["latency_ms"]
                         self.volume = message["volume"]
@@ -265,19 +283,47 @@ class Worker:
         return response
 
     def request(self, command, *, timeout=None, **data):
+        if command == "block_pcm":
+            raise ValueError("Use audio_block() to send raw samples")
         with self._lock:
             if self._closed:
                 raise EngineError("The Applio worker has been stopped")
             return self._request(command, timeout, data)
 
-    def _request(self, command, timeout, data):
+    def audio_block(self, audio, *, pad_block=False):
+        if not isinstance(audio, bytes):
+            audio = memoryview(audio).tobytes()
+        if len(audio) > 192000 * 4 or len(audio) % 4:
+            raise ValueError("Expected at most one second of mono float32 audio")
+        if not self.ready.get("pcm_f32le"):
+            result = self.request(
+                "block",
+                audio=base64.b64encode(audio).decode("ascii"),
+                pad_block=pad_block,
+            )
+            result["audio"] = base64.b64decode(result["audio"])
+            return result
+        with self._lock:
+            if self._closed:
+                raise EngineError("The Applio worker has been stopped")
+            return self._request(
+                "block_pcm",
+                None,
+                {"pcm_bytes": len(audio), "pad_block": pad_block},
+                audio,
+            )
+
+    def _request(self, command, timeout, data, payload=None):
         if self.process.poll() is not None or self.process.stdin.closed:
             raise _failed(self.process, self._tail)
         ident = next(self._sequence)
         line = json.dumps(dict(data, command=command, id=ident), allow_nan=False)
         try:
-            self.process.stdin.write(line + "\n")
-            self.process.stdin.flush()
+            stream = self.process.stdin.buffer
+            stream.write((line + "\n").encode())
+            if payload is not None:
+                stream.write(payload)
+            stream.flush()
         except (BrokenPipeError, OSError) as exc:
             raise _failed(self.process, self._tail) from exc
         response = self._receive(timeout)
@@ -357,9 +403,42 @@ def stop_infer():
             _offline = None
 
 
+_control = None
+_control_lock = threading.Lock()
+
+
+@atexit.register
+def close_control():
+    global _control
+    with _control_lock:
+        if _control:
+            _control.close()
+            _control = None
+
+
+def query(command, **params):
+    """Keep read-only UI requests independent of batches and inference cancellation."""
+    global _control
+    if command not in ("catalog", "system_info", "model_information", "devices"):
+        raise ValueError(f"Unknown UI query: {command}")
+    with _control_lock:
+        if _control is None or _control.process.poll() is not None:
+            if _control:
+                _control.close()
+            _control = Worker("worker")
+        worker = _control
+    if worker.ready.get("ui_queries") or command == "catalog":
+        return worker.request(command, **params)
+    # Older installed wheels only provide these queries through the CLI.
+    if command == "model_information":
+        info = call("model-information", pth_path=params["pthPath"])
+        return dict(info["result"], message=info["message"])
+    return call(command.replace("_", "-"))["result"]
+
+
 @lru_cache(maxsize=1)
 def system_info():
-    return call("system-info")["result"]
+    return query("system_info")
 
 
 def get_gpu_info():
@@ -380,12 +459,18 @@ def max_vram_gpu(index):
     return round((gpus[index]["vram_mib"] or 8192) / 1024) if index < len(gpus) else 8
 
 
+def speaker_ids(data):
+    try:
+        speakers = int(data.get("speakers_id") or 1)
+        return list(range(max(1, min(65536, speakers))))
+    except (ValueError, TypeError, OverflowError):
+        return [0]
+
+
 def get_speakers_id(model):
     if model:
         try:
-            data = call("model-information", pth_path=model)["result"]
-            speakers = int(data.get("speakers_id") or 1)
-            return list(range(max(1, min(65536, speakers))))
+            return speaker_ids(query("model_information", pthPath=os.fspath(model)))
         except (EngineError, ValueError, TypeError):
             pass
     return [0]

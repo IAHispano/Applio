@@ -1,7 +1,6 @@
 """Gradio audio device selectors and browser transport for the Rust stream."""
 
 import asyncio
-import base64
 from contextlib import suppress
 import json
 import math
@@ -10,7 +9,7 @@ from types import SimpleNamespace
 
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 
-from frontend.applio_engine import ROOT, EngineError, Worker, call, system_info
+from frontend.applio_engine import ROOT, EngineError, Worker, query, system_info
 
 AUDIO_SAMPLE_RATE = 48000
 
@@ -18,7 +17,7 @@ AUDIO_SAMPLE_RATE = 48000
 def list_audio_device():
     if not system_info()["audio_device"]:
         return [], []
-    devices = call("devices")["result"]
+    devices = query("devices")
     return tuple(
         [SimpleNamespace(**entry) for entry in devices[direction]]
         for direction in ("inputs", "outputs")
@@ -145,15 +144,8 @@ async def websocket_audio(ws: WebSocket):
             if (update := message.get("text")) is not None:
                 await _configure(ws, update)
             elif (audio := message.get("bytes")) is not None:
-                if len(audio) > 4 * 192000 or len(audio) % 4:
-                    raise ValueError(
-                        "Expected at most one second of mono float32 audio"
-                    )
                 block = await asyncio.to_thread(
-                    worker.request,
-                    "block",
-                    audio=base64.b64encode(audio).decode("ascii"),
-                    pad_block=True,
+                    worker.audio_block, audio, pad_block=True
                 )
                 await ws.send_json(
                     {
@@ -162,7 +154,7 @@ async def websocket_audio(ws: WebSocket):
                         "volume": 20 * math.log10(max(1e-6, block["volume"])),
                     }
                 )
-                await ws.send_bytes(base64.b64decode(block["audio"]))
+                await ws.send_bytes(block["audio"])
     except WebSocketDisconnect:
         pass
     except (EngineError, OSError, TypeError, ValueError, TimeoutError) as error:

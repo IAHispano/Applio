@@ -115,6 +115,19 @@ The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu1
 
 **Compatibility.** Both engines loaded each other's exported voices. Each trainer resumed the other's generator and discriminator from step 160 and reached step 192 with finite AdamW moments. On these clips, all 15,424 pitch labels and 7,616 ContentVec vectors matched. Continuous pitch differed by at most 0.0011 Hz. Across 12 seeded same-checkpoint comparisons, the waveform RMS difference stayed below 0.000082 on a ±1 scale. This is a short compatibility test. Independently trained weights differ, and a listening test after a full training run is still needed. The Linux ROCm 7.2 build loaded successfully and matched the CPU build byte for byte on a seeded CPU fallback conversion. AMD GPU execution still needs hardware testing.
 
+### Gradio response times
+
+Gradio keeps a separate Rust worker for model and device queries so a batch conversion can continue while you browse voices. It checks file size and modification time before reusing display metadata for up to 16 voices. Browser audio travels between Python and Rust as float32 samples. Older workers automatically use the existing Base64 protocol.
+
+| Warm operation | Rust at `9e1e6b2` median / p95 | Updated bridge median / p95 |
+| --- | ---: | ---: |
+| Switch between two voices in Gradio | 237.141 / 239.171 ms | 1.677 / 1.922 ms |
+| Read the same model's information | 234.355 / 236.641 ms | 0.032 / 0.040 ms |
+| Local WebSocket round trip, 50 ms audio | 0.434 / 0.527 ms | 0.391 / 0.467 ms |
+| Local WebSocket round trip, 250 ms audio | 0.836 / 0.976 ms | 0.437 / 0.484 ms |
+
+This local test measured 20 calls per metadata operation and 500 blocks per audio size after warmup. Voice switching runs the Gradio selection callback, including speaker and index updates. Model information measures the Python callback directly. The WebSocket test uses FastAPI's test client in pass-through mode and checks every returned byte. These timings exclude network, browser rendering, audio hardware and neural voice conversion.
+
 ### Reproduce the comparison
 
 Build the release executable first. Then use a separate Python environment with the [original Applio dependencies](https://github.com/IAHispano/Applio/tree/f6d1a022940899db60174b05acac7970300cfdee). Set `APPLIO_PYTHON_SOURCE` to that checkout and make its `rvc/models` point to the same populated model directory as this checkout. The tests use CUDA device 0, ContentVec, RMVPE, FCPE, SWIFT and the 48 kHz HiFi-GAN pretrained pair. Supply at least 64 mono 48 kHz FLACs of 2.4 seconds or longer in `train/` and five held-out FLACs in `hold/` and use a new output directory for each run. Allow space for both sets of checkpoints and the two resumed runs.
@@ -125,6 +138,7 @@ python assets/tests/reference/benchmark.py /path/to/p225 .work/trial
 python assets/tests/reference/quality.py .work/trial
 python assets/tests/reference/streaming.py .work/trial --graphs
 python assets/tests/reference/streaming.py .work/trial --gradio --graphs
+python assets/tests/reference/bridge.py .work/trial
 python assets/tests/reference/resume.py .work/trial
 ```
 

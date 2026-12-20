@@ -16,6 +16,14 @@ use tch::Device;
 pub struct Session {
     device: Device,
     current: Option<Converter>,
+    recent: Vec<VoiceInfo>,
+}
+
+struct VoiceInfo {
+    path: PathBuf,
+    modified: std::time::SystemTime,
+    size: u64,
+    data: Value,
 }
 fn text<'a>(req: &'a Value, key: &str) -> Result<&'a str> {
     req[key]
@@ -47,7 +55,44 @@ impl Session {
         Self {
             device,
             current: None,
+            recent: Vec::new(),
         }
+    }
+    // Gradio asks about the same voice from several tabs. Keep only the
+    // display fields, never an ONNX session or tensors, and re-stat on use.
+    fn model_info(&mut self, model: &Path) -> Result<Value> {
+        let path = settings::resolve(model)?;
+        let stat = path
+            .metadata()
+            .with_context(|| format!("inspecting {}", path.display()))?;
+        let modified = stat.modified().ok();
+        if let Some(i) = self.recent.iter().position(|entry| entry.path == path) {
+            let entry = self.recent.remove(i);
+            if Some(entry.modified) == modified && entry.size == stat.len() {
+                let info = entry.data.clone();
+                self.recent.push(entry);
+                return Ok(info);
+            }
+        }
+        let meta = model_tools::metadata(&path)?;
+        let info =
+            json!({"message":model_tools::information(&meta),"speakers_id":meta["speakers_id"]});
+        // Bound both the number and size of display records. A checkpoint
+        // can contain arbitrarily long author or training fields.
+        if let Some(modified) = modified
+            && serde_json::to_vec(&info)?.len() <= 65536
+        {
+            if self.recent.len() == 16 {
+                self.recent.remove(0);
+            }
+            self.recent.push(VoiceInfo {
+                path,
+                modified,
+                size: stat.len(),
+                data: info.clone(),
+            });
+        }
+        Ok(info)
     }
     pub fn converter(&mut self, options: Options) -> Result<&mut Converter> {
         if let Some(ref mut c) = self.current {
@@ -80,7 +125,21 @@ impl Session {
         }
         let options = || serde_json::from_value::<Options>(params.clone());
         let mut data = match cmd {
-            "catalog" => crate::catalog::list(optional("pthPath"))?,
+            "system_info" => crate::runtime::system_info(self.device)?,
+            #[cfg(feature = "audio-device")]
+            "devices" => crate::realtime::device::list()?,
+            "model_information" => self.model_info(path("pthPath")?)?,
+            "catalog" => {
+                let model = optional("pthPath");
+                let mut files = crate::catalog::list(model)?;
+                // A missing or partially written voice should not hide the rest of the library.
+                if req["includeSpeakers"] == true {
+                    files["speakers_id"] = model
+                        .and_then(|path| self.model_info(path).ok())
+                        .map_or(Value::Null, |mut info| info["speakers_id"].take());
+                }
+                files
+            }
             "ping" => return Ok(json!({"type":"pong"})),
             "shutdown" | "stop" => return Ok(json!({"type":"stopped"})),
             "unload" => {
@@ -152,7 +211,7 @@ impl Session {
 pub fn run(device: Device) -> Result<()> {
     let mut session = Session::new(device);
     let mut stdin = std::io::stdin().lock();
-    ipc::ready()?;
+    ipc::send(&json!({"type":"ready","pid":std::process::id(),"ui_queries":true}))?;
     loop {
         let req = match ipc::next(&mut stdin) {
             Ok(None) => break,

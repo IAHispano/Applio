@@ -3,7 +3,7 @@ from frontend.library import (
     refresh_embedders_folders,
     path_choices,
     get_files,
-    match_index,
+    voice_choices,
     extract_model_and_epoch,
 )
 import gradio as gr
@@ -15,7 +15,7 @@ import json
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
-from frontend.applio_engine import Worker, get_speakers_id
+from frontend.applio_engine import Worker
 from frontend.realtime import AUDIO_SAMPLE_RATE, list_audio_device, resolve_sample_rate
 
 from frontend.i18n.i18n import I18nAuto
@@ -720,14 +720,15 @@ def realtime_tab():
                     ),
                     allow_custom_value=True,
                 )
-                index_choices = sorted(get_files("index"))
+                files, speakers = voice_choices(model_file.value)
+                index_choices = files["index"]
                 index_file = gr.Dropdown(
                     label=i18n("Index File"),
                     choices=path_choices(index_choices),
                     value=get_safe_index_value(
                         saved_settings["index_file"],
                         index_choices,
-                        match_index(default_weight) if default_weight else None,
+                        files["matched"],
                     ),
                     interactive=True,
                     allow_custom_value=True,
@@ -787,9 +788,7 @@ def realtime_tab():
                 with gr.Accordion(i18n("Models & Algorithms"), open=False):
                     sid = gr.Dropdown(
                         label=i18n("Speaker ID"),
-                        choices=(
-                            get_speakers_id(default_weight) if default_weight else [0]
-                        ),
+                        choices=speakers,
                         value=0,
                         interactive=True,
                     )
@@ -1043,13 +1042,9 @@ def realtime_tab():
                 raise
 
         def update_on_model_change(model_path):
-            new_index = match_index(model_path)
-            new_sids = get_speakers_id(model_path)
-
-            # Get updated index choices
-            new_index_choices = get_files("index")
-            # Use the matched index as fallback, but handle empty strings
-            fallback_index = new_index if new_index and new_index.strip() else None
+            choices, new_sids = voice_choices(model_path)
+            new_index_choices = choices["index"]
+            fallback_index = choices["matched"]
             safe_index_value = get_safe_index_value(
                 "", new_index_choices, fallback_index
             )
@@ -1351,7 +1346,11 @@ def realtime_tab():
             outputs=[model_file, index_file],
         )
         model_file.select(
-            fn=update_on_model_change, inputs=[model_file], outputs=[index_file, sid]
+            fn=update_on_model_change,
+            inputs=[model_file],
+            outputs=[index_file, sid],
+            queue=False,
+            trigger_mode="always_last",
         )
 
         # Add event handlers to save settings
@@ -1424,8 +1423,8 @@ def realtime_tab():
         if client_mode:
 
             def refresh_all():
-                new_names = get_files("model")
-                new_indexes = sorted(get_files("index"))
+                choices, _ = voice_choices()
+                new_names, new_indexes = choices["model"], choices["index"]
                 return (
                     gr.update(
                         choices=path_choices(
@@ -1437,6 +1436,7 @@ def realtime_tab():
 
             refresh_button.click(
                 fn=refresh_all,
+                queue=False,
                 outputs=[
                     model_file,
                     index_file,
@@ -1445,8 +1445,8 @@ def realtime_tab():
         else:
 
             def refresh_all():
-                new_names = get_files("model")
-                new_indexes = sorted(get_files("index"))
+                choices, _ = voice_choices()
+                new_names, new_indexes = choices["model"], choices["index"]
                 input_choices, output_choices = get_audio_devices_formatted()
                 input_choices, output_choices = (
                     list(input_choices.keys()),
@@ -1466,6 +1466,7 @@ def realtime_tab():
 
             refresh_button.click(
                 fn=refresh_all,
+                queue=False,
                 outputs=[
                     model_file,
                     index_file,
@@ -1475,175 +1476,50 @@ def realtime_tab():
                 ],
             )
 
-        model_file.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'model_path')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "model_path"))
-                if not client_mode
-                else None
-            ),
-            inputs=[model_file],
-            outputs=[],
-        )
-        index_file.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'index_path')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "index_path"))
-                if not client_mode
-                else None
-            ),
-            inputs=[index_file],
-            outputs=[],
-        )
-        f0_method.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'f0_method')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "f0_method"))
-                if not client_mode
-                else None
-            ),
-            inputs=[f0_method],
-            outputs=[],
-        )
-        embedder_model.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'embedder_model')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "embedder_model"))
-                if not client_mode
-                else None
-            ),
-            inputs=[embedder_model],
-            outputs=[],
-        )
-        embedder_model_custom.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'embedder_model_custom')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "embedder_model_custom"))
-                if not client_mode
-                else None
-            ),
-            inputs=[embedder_model_custom],
-            outputs=[],
-        )
+        def bind_control(component, key):
+            def update(value):
+                if key.endswith("_audio_gain") and value is not None:
+                    value /= 100
+                change_config(value, key)
 
-        input_audio_gain.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'input_audio_gain')"
+            # Bypass the job queue. During a drag, only the most recent
+            # pending value needs to follow the request already in flight.
+            argument = "value ?? 0" if key == "sid" else "value"
+            component.change(
+                fn=None if client_mode else update,
+                js=f"(value) => window.ChangeConfig({argument}, '{key}')"
                 if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value / 100.0, "input_audio_gain"))
-                if not client_mode
-                else None
-            ),
-            inputs=[input_audio_gain],
-            outputs=[],
-        )
-        output_audio_gain.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'output_audio_gain')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value / 100.0, "output_audio_gain"))
-                if not client_mode
-                else None
-            ),
-            inputs=[output_audio_gain],
-            outputs=[],
-        )
-        monitor_audio_gain.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'monitor_audio_gain')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value / 100.0, "monitor_audio_gain"))
-                if not client_mode
-                else None
-            ),
-            inputs=[monitor_audio_gain],
-            outputs=[],
-        )
-        vad_enabled.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'vad_enabled')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "vad_enabled"))
-                if not client_mode
-                else None
-            ),
-            inputs=[vad_enabled],
-            outputs=[],
-        )
-        cross_fade_overlap_size.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'cross_fade_overlap_size')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "cross_fade_overlap_size"))
-                if not client_mode
-                else None
-            ),
-            inputs=[cross_fade_overlap_size],
-            outputs=[],
-        )
-        extra_convert_size.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'extra_convert_size')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "extra_convert_size"))
-                if not client_mode
-                else None
-            ),
-            inputs=[extra_convert_size],
-            outputs=[],
-        )
-        silent_threshold.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'silent_threshold')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "silent_threshold"))
-                if not client_mode
-                else None
-            ),
-            inputs=[silent_threshold],
-            outputs=[],
-        )
+                else None,
+                inputs=[component],
+                outputs=[],
+                trigger_mode="always_last",
+                queue=False,
+            )
+
+        bind_control(model_file, "model_path")
+        bind_control(index_file, "index_path")
+        bind_control(f0_method, "f0_method")
+        bind_control(embedder_model, "embedder_model")
+        bind_control(embedder_model_custom, "embedder_model_custom")
+        bind_control(input_audio_gain, "input_audio_gain")
+        bind_control(output_audio_gain, "output_audio_gain")
+        bind_control(monitor_audio_gain, "monitor_audio_gain")
+        bind_control(vad_enabled, "vad_enabled")
+        bind_control(cross_fade_overlap_size, "cross_fade_overlap_size")
+        bind_control(extra_convert_size, "extra_convert_size")
+        bind_control(silent_threshold, "silent_threshold")
+        bind_control(sid, "sid")
+        bind_control(pitch, "f0_up_key")
+        bind_control(index_rate, "index_rate")
+        bind_control(volume_envelope, "volume_envelope")
+        bind_control(protect, "protect")
+        bind_control(autotune, "autotune")
+        bind_control(autotune_strength, "autotune_strength")
+        bind_control(proposed_pitch, "proposed_pitch")
+        bind_control(proposed_pitch_threshold, "proposed_pitch_threshold")
+        bind_control(formant_shifting, "formant_shifting")
+        bind_control(formant_qfrency, "formant_qfrency")
+        bind_control(formant_timbre, "formant_timbre")
 
         if client_mode:
             chunk_size.change(
@@ -1651,168 +1527,5 @@ def realtime_tab():
                 js="(ms) => window.ChangeConfig(Math.round(ms * 48), 'block_frame')",
                 inputs=[chunk_size],
                 outputs=[],
+                queue=False,
             )
-        sid.change(
-            fn=None if client_mode else lambda value: change_config(value, "sid"),
-            js="(value) => window.ChangeConfig(value ?? 0, 'sid')"
-            if client_mode
-            else None,
-            inputs=[sid],
-            outputs=[],
-        )
-
-        pitch.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'f0_up_key')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "f0_up_key"))
-                if not client_mode
-                else None
-            ),
-            inputs=[pitch],
-            outputs=[],
-        )
-        index_rate.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'index_rate')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "index_rate"))
-                if not client_mode
-                else None
-            ),
-            inputs=[index_rate],
-            outputs=[],
-        )
-        volume_envelope.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'volume_envelope')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "volume_envelope"))
-                if not client_mode
-                else None
-            ),
-            inputs=[volume_envelope],
-            outputs=[],
-        )
-        protect.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'protect')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "protect"))
-                if not client_mode
-                else None
-            ),
-            inputs=[protect],
-            outputs=[],
-        )
-
-        autotune.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'autotune')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "autotune"))
-                if not client_mode
-                else None
-            ),
-            inputs=[autotune],
-            outputs=[],
-        )
-        autotune_strength.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'autotune_strength')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "autotune_strength"))
-                if not client_mode
-                else None
-            ),
-            inputs=[autotune_strength],
-            outputs=[],
-        )
-        proposed_pitch.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'proposed_pitch')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "proposed_pitch"))
-                if not client_mode
-                else None
-            ),
-            inputs=[proposed_pitch],
-            outputs=[],
-        )
-        proposed_pitch_threshold.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'proposed_pitch_threshold')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "proposed_pitch_threshold"))
-                if not client_mode
-                else None
-            ),
-            inputs=[proposed_pitch_threshold],
-            outputs=[],
-        )
-        formant_shifting.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'formant_shifting')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "formant_shifting"))
-                if not client_mode
-                else None
-            ),
-            inputs=[formant_shifting],
-            outputs=[],
-        )
-        formant_qfrency.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'formant_qfrency')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "formant_qfrency"))
-                if not client_mode
-                else None
-            ),
-            inputs=[formant_qfrency],
-            outputs=[],
-        )
-        formant_timbre.change(
-            js=(
-                "(value) => window.ChangeConfig(value, 'formant_timbre')"
-                if client_mode
-                else None
-            ),
-            fn=(
-                (lambda value: change_config(value, "formant_timbre"))
-                if not client_mode
-                else None
-            ),
-            inputs=[formant_timbre],
-            outputs=[],
-        )

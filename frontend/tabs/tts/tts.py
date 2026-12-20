@@ -13,14 +13,12 @@ from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_card
 from frontend.callbacks import run_tts_script
 from frontend.tabs.inference.inference import (
-    change_choices,
+    refresh_voices,
     create_folder_and_move_files,
     default_weight,
     extract_model_and_epoch,
     filter_dropdowns,
-    get_files,
-    get_speakers_id,
-    match_index,
+    voice_choices,
     path_choices,
     refresh_embedders_folders,
     update_filter_visibility,
@@ -45,7 +43,7 @@ def tts_voice_label(voice: dict) -> str:
     return voice.get("ShortName", "")
 
 
-voice_choices = [(tts_voice_label(v), v.get("ShortName", "")) for v in tts_voices_data]
+tts_choices = [(tts_voice_label(v), v.get("ShortName", "")) for v in tts_voices_data]
 short_names = [v.get("ShortName", "") for v in tts_voices_data]
 
 
@@ -62,6 +60,7 @@ def process_input(file_path):
 
 # TTS tab
 def tts_tab():
+    files, speakers = voice_choices(default_weight)
     trigger = get_filter_trigger()
     with step_card(
         1,
@@ -75,7 +74,7 @@ def tts_tab():
                     label=i18n("Voice Model"),
                     info=i18n("Select the voice model to use for the conversion."),
                     choices=path_choices(
-                        sorted(get_files("model"), key=extract_model_and_epoch)
+                        sorted(files["model"], key=extract_model_and_epoch)
                     ),
                     interactive=True,
                     value=default_weight,
@@ -85,8 +84,8 @@ def tts_tab():
                 index_file = gr.Dropdown(
                     label=i18n("Index File"),
                     info=i18n("Select the index file to use for the conversion."),
-                    choices=path_choices(sorted(get_files("index"))),
-                    value=match_index(default_weight),
+                    choices=path_choices(files["index"]),
+                    value=files["matched"] or "",
                     interactive=True,
                     allow_custom_value=True,
                 )
@@ -101,6 +100,7 @@ def tts_tab():
         )
         filter_box_tts.blur(
             fn=filter_dropdowns,
+            queue=False,
             inputs=[filter_box_tts],
             outputs=[model_file, index_file],
         )
@@ -123,11 +123,6 @@ def tts_tab():
                 outputs=[model_file, index_file],
             )
 
-            model_file.select(
-                fn=lambda model_file_value: match_index(model_file_value),
-                inputs=[model_file],
-                outputs=[index_file],
-            )
     with step_card(
         2,
         "Speech Input",
@@ -138,7 +133,7 @@ def tts_tab():
             tts_voice = gr.Dropdown(
                 label=i18n("TTS Voices"),
                 info=i18n("Select the TTS voice to use for the conversion."),
-                choices=voice_choices,
+                choices=tts_choices,
                 interactive=True,
                 value=random.choice(short_names),
                 elem_classes="applio-tts-voice",
@@ -226,7 +221,7 @@ def tts_tab():
                 sid = gr.Dropdown(
                     label=i18n("Speaker ID"),
                     info=i18n("Select the speaker ID to use for the conversion."),
-                    choices=get_speakers_id(model_file.value),
+                    choices=speakers,
                     value=0,
                     interactive=True,
                 )
@@ -487,14 +482,23 @@ def tts_tab():
         inputs=[formant_shifting],
         outputs=[formant_qfrency, formant_timbre],
     )
-    refresh_button.click(
-        fn=change_choices,
+
+    def select_voice(model):
+        choices, ids = voice_choices(model)
+        return choices["matched"] or "", gr.update(choices=ids, value=0)
+
+    model_file.select(
+        fn=select_voice,
         inputs=[model_file],
-        outputs=[model_file, index_file, sid, sid],
-    ).then(
-        fn=filter_dropdowns,
-        inputs=[filter_box_tts],
-        outputs=[model_file, index_file],
+        outputs=[index_file, sid],
+        queue=False,
+        trigger_mode="always_last",
+    )
+    refresh_button.click(
+        fn=refresh_voices,
+        inputs=[model_file, filter_box_tts],
+        outputs=[model_file, index_file, sid],
+        queue=False,
     )
     txt_file.upload(
         fn=process_input,

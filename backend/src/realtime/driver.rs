@@ -3,7 +3,10 @@ use crate::{infer::Options, ipc};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
 use tch::Device;
 
 struct Driver {
@@ -105,6 +108,31 @@ impl Driver {
         }
         Ok(block)
     }
+    fn pcm(&mut self, bytes: &mut Vec<u8>, pad: bool) -> Result<Value> {
+        // Worklets can have an old frame queued after a live size change.
+        let expected = self.stream.config.block_frame * 4;
+        if pad && bytes.len().is_multiple_of(4) {
+            bytes.resize(expected, 0);
+        }
+        ensure!(
+            bytes.len() == expected,
+            "expected {expected} bytes of mono float32 audio"
+        );
+        let x = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(f32::from_le_bytes)
+            .collect::<Vec<_>>();
+        let block = self.process(&x)?;
+        ensure!(block.audio.len() == x.len(), "invalid output block length");
+        let gain = self.stream.config.output_audio_gain;
+        for (sample, dst) in block.audio.iter().zip(bytes.as_chunks_mut::<4>().0) {
+            *dst = (sample * gain).to_le_bytes();
+        }
+        Ok(json!({"type":"audio","volume":block.volume,"latency_ms":block.latency_ms}))
+    }
     fn handle(&mut self, req: &Value, fixed: bool) -> Result<Value> {
         match req["command"].as_str().unwrap_or("configure") {
             "ping" => Ok(json!({"type":"pong"})),
@@ -119,33 +147,9 @@ impl Driver {
             "block" if !fixed => {
                 let mut bytes = BASE64_STANDARD
                     .decode(req["audio"].as_str().context("missing base64 audio")?)?;
-                // Browser worklets may still have the previous frame size queued
-                // immediately after a configuration change.
-                if req["pad_block"] == true && bytes.len().is_multiple_of(4) {
-                    bytes.resize(self.stream.config.block_frame * 4, 0);
-                }
-                ensure!(
-                    bytes.len() == self.stream.config.block_frame * 4,
-                    "expected {} bytes of mono float32 audio",
-                    self.stream.config.block_frame * 4
-                );
-                let x = bytes
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(f32::from_le_bytes)
-                    .collect::<Vec<_>>();
-                let block = self.process(&x)?;
-                let gain = self.stream.config.output_audio_gain;
-                let data = block
-                    .audio
-                    .iter()
-                    .flat_map(|x| (x * gain).to_le_bytes())
-                    .collect::<Vec<_>>();
-                Ok(
-                    json!({"type":"audio","audio":BASE64_STANDARD.encode(data),"volume":block.volume,"latency_ms":block.latency_ms}),
-                )
+                let mut header = self.pcm(&mut bytes, req["pad_block"] == true)?;
+                header["audio"] = json!(BASE64_STANDARD.encode(bytes));
+                Ok(header)
             }
             "reset" => {
                 if let Some(seed) = req["seed"].as_i64() {
@@ -182,8 +186,20 @@ fn recording_path(req: &Value) -> Result<PathBuf> {
     Ok(p.with_extension(ext))
 }
 
+fn read_pcm(input: &mut impl Read, length: &Value, bytes: &mut Vec<u8>) -> Result<()> {
+    // Invalid framing is fatal. Never attempt to interpret raw audio as JSON.
+    let len = length
+        .as_u64()
+        .filter(|n| *n <= 192000 * 4)
+        .context("invalid PCM length")?;
+    bytes.resize(len as usize, 0);
+    input.read_exact(bytes)?;
+    Ok(())
+}
+
 pub fn worker(device: Device, hardware: bool) -> Result<()> {
-    ipc::ready()?;
+    ipc::send(&json!({"type":"ready","pid":std::process::id(),"pcm_f32le":!hardware}))?;
+    let mut pcm = Vec::new();
     let mut input = std::io::BufReader::new(std::io::stdin());
     let mut active: Option<Driver> = None;
     loop {
@@ -196,7 +212,25 @@ pub fn worker(device: Device, hardware: bool) -> Result<()> {
             }
         };
         let id = &req["id"];
-        if req["command"] == "open" {
+        if req["command"] == "block_pcm" && !hardware {
+            // A bounded binary payload immediately follows its JSON header.
+            // Consume it even for rejected requests so the next ID stays aligned.
+            read_pcm(&mut input, &req["pcm_bytes"], &mut pcm)?;
+            let response = active
+                .as_mut()
+                .context("open a voice first")
+                .and_then(|live| live.pcm(&mut pcm, req["pad_block"] == true));
+            match response {
+                Ok(mut header) => {
+                    header["pcm_bytes"] = json!(pcm.len());
+                    ipc::reply(id, Ok(header))?;
+                    let mut out = std::io::stdout().lock();
+                    out.write_all(&pcm)?;
+                    out.flush()?;
+                }
+                Err(e) => ipc::reply(id, Err(e))?,
+            }
+        } else if req["command"] == "open" {
             match Driver::new(&req["params"], device) {
                 Ok(driver) => {
                     if hardware {
@@ -351,6 +385,20 @@ fn hardware_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pcm_boundary_preserves_next_header() -> Result<()> {
+        let mut input = &b"\x00\n\r\xff{\"id\":2}\n"[..];
+        let mut bytes = vec![0; 20];
+        read_pcm(&mut input, &json!(4), &mut bytes)?;
+        assert_eq!(bytes, [0, 10, 13, 255]);
+        assert_eq!(ipc::next(&mut input)?, Some(json!({"id":2})));
+        for invalid in [json!(-1), json!(768001), Value::Null] {
+            assert!(read_pcm(&mut input, &invalid, &mut bytes).is_err());
+        }
+        assert!(read_pcm(&mut input, &json!(4), &mut bytes).is_err());
+        Ok(())
+    }
 
     #[test]
     fn chunk_selection_only_changes_on_explicit_requests() {

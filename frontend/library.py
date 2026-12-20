@@ -6,18 +6,25 @@ from pathlib import Path
 import re
 import shutil
 
-from frontend.applio_engine import offline, system_info
+from frontend.applio_engine import get_speakers_id, query, speaker_ids, system_info
 
 CUSTOM = Path(system_info()["models"]) / "embedders" / "embedders_custom"
 
 
 def get_files(type="model"):
-    return offline("catalog")[type]
+    return query("catalog")[type]
+
+
+def voice_choices(model=None):
+    files = query("catalog", pthPath=model, includeSpeakers=bool(model))
+    if "speakers_id" in files:
+        return files, speaker_ids(files)
+    return files, get_speakers_id(model)
 
 
 def match_index(model_file_value):
     if model_file_value:
-        return offline("catalog", pthPath=model_file_value)["matched"] or ""
+        return query("catalog", pthPath=model_file_value)["matched"] or ""
     return ""
 
 

@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from frontend.applio_engine import EngineError, call, offline, release_idle
+from frontend.applio_engine import EngineError, call, offline, query, release_idle
 
 
 def _options(params):
@@ -240,7 +240,7 @@ def run_index_script(model_name: str, index_algorithm: str):
 
 
 def run_model_information_script(pth_path: str):
-    return call("model-information", pth_path=pth_path)["message"]
+    return query("model_information", pthPath=os.fspath(pth_path))["message"]
 
 
 def run_model_onnx_export_script(
@@ -273,10 +273,10 @@ def run_prerequisites_script(
 
 
 def run_audio_analyzer_script(input_path: str, save_plot_path: str = None):
-    result = call("audio-analyzer", **locals())["result"]
+    result = offline("analyze_audio", inputPath=input_path, plotPath=save_plot_path)
     return result["info"], result["plot"]
 
 
 def run_f0_script(audio_path: str, method: str):
-    result = call("f0-curve", input_path=audio_path, method=method)["result"]
+    result = offline("f0_curve", inputPath=audio_path, method=method)
     return result["outputImage"], result["outputTxt"]

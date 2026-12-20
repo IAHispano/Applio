@@ -152,6 +152,20 @@
       await session.ctx.close();
   }
 
+  // Never let a slider drag build a queue in front of microphone audio.
+  // Keep the latest value of each setting while the worker is busy.
+  function flushControls(session) {
+    if (
+      !session.ready ||
+      session.configPending ||
+      session.socket.readyState !== WebSocket.OPEN ||
+      !session.changes.size
+    ) return;
+    session.socket.send(JSON.stringify({ changes: Object.fromEntries(session.changes) }));
+    session.changes.clear();
+    session.configPending = true;
+  }
+
   function connect(session, params) {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(endpoint("ws-audio"));
@@ -201,16 +215,23 @@
             break;
           case "ready":
           case "config_applied":
-            session.chunkMs = Math.round((1000 * msg.block_frame) / SAMPLE_RATE);
-            session.input.port.postMessage({ block_frame: msg.block_frame });
+            if (session.blockFrame !== msg.block_frame) {
+              session.blockFrame = msg.block_frame;
+              session.chunkMs = Math.round((1000 * msg.block_frame) / SAMPLE_RATE);
+              session.input.port.postMessage({ block_frame: msg.block_frame });
+            }
             if (msg.type === "ready") {
               clearTimeout(timeout);
               session.ready = true;
               status("Realtime started");
               resolve();
             }
+            session.configPending = false;
+            flushControls(session);
             break;
           case "config_error":
+            session.configPending = false;
+            flushControls(session);
             status(msg.message, true);
             break;
           case "latency":
@@ -277,6 +298,7 @@
     if (current) return running;
     const session = {
       routes: [],
+      changes: new Map(),
       responseMs: 0,
       lastUpdate: 0,
       ready: false,
@@ -377,8 +399,9 @@
     if (key === "output_audio_gain" || key === "monitor_audio_gain") {
       const route = current.routes[key === "output_audio_gain" ? 0 : 1];
       if (route) route.gain.gain.value = value / 100;
-    } else if (current.socket?.readyState === WebSocket.OPEN) {
-      current.socket.send(JSON.stringify({ key, value }));
+    } else {
+      current.changes.set(key, value);
+      flushControls(current);
     }
   };
 
