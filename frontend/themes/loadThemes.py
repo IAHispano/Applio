@@ -1,16 +1,15 @@
+from frontend.preferences import read_preferences, save_preferences
 import json
 import os
 import importlib
 import gradio as gr
 import sys
 
-now_dir = os.getcwd()
 folder = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
     "frontend",
     "themes",
 )
-config_file = os.path.join(now_dir, "assets", "config.json")
 
 sys.path.append(folder)
 
@@ -56,22 +55,14 @@ def select_theme(name):
     selected_file = f"{name}.py"
     full_path = os.path.join(folder, selected_file)
 
-    config_data = read_json_file(config_file)
-
-    if not os.path.exists(full_path):
-        config_data["theme"]["file"] = None
-        config_data["theme"]["class"] = name
-    else:
-        class_found = get_class(full_path)
-        if class_found:
-            config_data["theme"]["file"] = selected_file
-            config_data["theme"]["class"] = class_found
-        else:
-            print(f"Theme class not found in {selected_file}.")
-            return
-
-    with open(config_file, "w", encoding="utf8") as json_file:
-        json.dump(config_data, json_file, indent=2)
+    local = os.path.isfile(full_path)
+    class_name = get_class(full_path) if local else name
+    if not class_name:
+        print(f"Theme class not found in {selected_file}.")
+        return
+    save_preferences(
+        theme={"file": selected_file if local else None, "class": class_name}
+    )
 
     message = f"Theme {name} successfully selected. Restart the application."
     print(message)
@@ -81,7 +72,7 @@ def select_theme(name):
 def load_theme():
     """Load the selected theme based on the configuration file."""
     try:
-        config_data = read_json_file(config_file)
+        config_data = read_preferences()
         selected_file = config_data["theme"]["file"]
         class_name = config_data["theme"]["class"]
 
@@ -104,7 +95,7 @@ def load_theme():
 def read_current_theme():
     """Read the current theme class from the configuration file."""
     try:
-        config_data = read_json_file(config_file)
+        config_data = read_preferences()
         class_name = config_data["theme"]["class"]
 
         return class_name if class_name else "ParityError/Interstellar"

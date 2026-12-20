@@ -76,6 +76,13 @@ enum Command {
         #[arg(long)]
         sha256: Option<String>,
     },
+    /// Validate and install custom training weights together.
+    DownloadPretrained {
+        #[arg(long)]
+        generator: Option<String>,
+        #[arg(long)]
+        discriminator: Option<String>,
+    },
     /// Serve TensorBoard on localhost, with the current logs directory.
     Tensorboard {
         #[arg(long, default_value_t = 6006)]
@@ -298,6 +305,14 @@ fn execute(cmd: Command, device: &str, seed: Option<i64>) -> Result<(String, Val
                 ),
                 result,
             ))
+        }
+        Command::DownloadPretrained {
+            generator,
+            discriminator,
+        } => {
+            let files =
+                applio::install::pretrained(generator.as_deref(), discriminator.as_deref())?;
+            Ok(("Pretrained weights installed".into(), files))
         }
         Command::Tensorboard { port } => {
             let mut server = std::process::Command::new("tensorboard");

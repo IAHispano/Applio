@@ -1,18 +1,17 @@
 import os
 import sys
 import json
-import shutil
+from pathlib import Path
 import requests
 import gradio as gr
 
-from concurrent.futures import ThreadPoolExecutor
-from tqdm import tqdm
+from frontend.library import CUSTOM_PRETRAINEDS, import_file
 
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
 from frontend.callbacks import run_download_script
-from frontend.applio_engine import format_title, get_logs_dir
+from frontend.applio_engine import call, format_title, get_logs_dir
 
 from frontend.i18n.i18n import I18nAuto
 from frontend.app_shell import step_card
@@ -21,30 +20,24 @@ i18n = I18nAuto()
 
 
 def save_drop_model(dropbox):
-    if "pth" not in dropbox and "index" not in dropbox:
+    if not dropbox or not dropbox.lower().endswith((".pth", ".index")):
         raise gr.Error(
             message=i18n(
                 "The file you dropped is not a valid model file. Please try again."
             )
         )
 
-    file_name = format_title(os.path.basename(dropbox))
-    model_name = file_name
-
-    if ".pth" in model_name:
-        model_name = model_name.split(".pth")[0]
-    elif ".index" in model_name:
-        replacements = ["nprobe_1_", "_v1", "_v2", "added_"]
-        for rep in replacements:
+    path = Path(dropbox)
+    model_name = format_title(path.stem)
+    suffix = path.suffix.lower()
+    file_name = model_name + suffix
+    if suffix == ".index":
+        for rep in ["nprobe_1_", "_v1", "_v2", "added_"]:
             model_name = model_name.replace(rep, "")
-        model_name = model_name.split(".index")[0]
-
-    model_path = os.path.join(get_logs_dir(), model_name)
-    if not os.path.exists(model_path):
-        os.makedirs(model_path)
-    if os.path.exists(os.path.join(model_path, file_name)):
-        os.remove(os.path.join(model_path, file_name))
-    shutil.move(dropbox, os.path.join(model_path, file_name))
+    model_path = Path(get_logs_dir()) / model_name
+    if not model_name.strip(". ") or model_path.is_symlink():
+        raise gr.Error("Invalid model folder.")
+    import_file(path, model_path / file_name)
     print(f"{file_name} saved in {model_path}")
     gr.Info(i18n("{} saved in {}").format(file_name, model_path))
 
@@ -55,127 +48,30 @@ json_url = "https://huggingface.co/IAHispano/Applio/raw/main/pretrains.json"
 
 
 def fetch_pretrained_data():
-    pretraineds_custom_path = os.path.join("models", "pretraineds", "custom")
-    os.makedirs(pretraineds_custom_path, exist_ok=True)
+    cache = CUSTOM_PRETRAINEDS / "pretrains.json"
     try:
-        with open(
-            os.path.join(pretraineds_custom_path, json_url.split("/")[-1]),
-            "r",
-            encoding="utf-8",
-        ) as f:
-            data = json.load(f)
-    except:
+        data = json.loads(cache.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        if "APPLIO_OFFLINE" in os.environ:
+            return {}
         try:
-            response = requests.get(json_url)
+            response = requests.get(json_url, timeout=(3, 5))
             response.raise_for_status()
             data = response.json()
-            with open(
-                os.path.join(pretraineds_custom_path, json_url.split("/")[-1]),
-                "w",
-                encoding="utf-8",
-            ) as f:
-                json.dump(
-                    data,
-                    f,
-                    indent=2,
-                    separators=(",", ": "),
-                    ensure_ascii=False,
-                )
-        except:
-            data = {
-                "Titan": {
-                    "32k": {"D": "null", "G": "null"},
-                },
-            }
-    return data
-
-
-def get_pretrained_list():
-    data = fetch_pretrained_data()
-    return list(data.keys())
-
-
-def get_pretrained_sample_rates(model):
-    data = fetch_pretrained_data()
-    return list(data[model].keys())
-
-
-def get_file_size(url):
-    response = requests.head(url)
-    return int(response.headers.get("content-length", 0))
-
-
-def download_file(url, destination_path, progress_bar):
-    os.makedirs(os.path.dirname(destination_path), exist_ok=True)
-    response = requests.get(url, stream=True)
-    block_size = 1024
-    with open(destination_path, "wb") as file:
-        for data in response.iter_content(block_size):
-            file.write(data)
-            progress_bar.update(len(data))
-
-
-def download_pretrained_model(model, sample_rate, url_g="", url_d=""):
-    save_path = os.path.join("models", "pretraineds", "custom")
-    os.makedirs(save_path, exist_ok=True)
-    tasks = []
-
-    if url_g or url_d:
-        tasks = [
-            (u, os.path.join(save_path, os.path.basename(u)))
-            for u in [url_g, url_d]
-            if u
-        ]
-        if not tasks:
-            return gr.Warning(i18n("Please provide at least one URL."))
-    else:
-        data = fetch_pretrained_data()
-        paths = data[model][sample_rate]
-        tasks = [
-            (
-                f"https://huggingface.co/{p}",
-                os.path.join(save_path, os.path.basename(p)),
-            )
-            for p in [paths["D"], paths["G"]]
-        ]
-
-    gr.Info(i18n("Downloading pretrained model..."))
-
-    with tqdm(
-        total=sum(get_file_size(u) for u, _ in tasks),
-        unit="iB",
-        unit_scale=True,
-        desc="Downloading files",
-    ) as pbar:
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            futures = [
-                executor.submit(download_file, url, dst, pbar) for url, dst in tasks
-            ]
-            for f in futures:
-                f.result()
-
-    gr.Info(i18n("Pretrained model downloaded successfully!"))
-    print("Pretrained model downloaded successfully!")
-
-
-def update_sample_rate_dropdown(model):
+        except (requests.RequestException, ValueError) as error:
+            print(f"Pretrained catalog unavailable: {error}")
+            return {}
+        if isinstance(data, dict) and data:
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps(data), encoding="utf-8")
+            except OSError as error:
+                print(f"Could not cache pretrained catalog: {error}")
+    if not isinstance(data, dict):
+        return {}
     return {
-        "choices": get_pretrained_sample_rates(model),
-        "value": get_pretrained_sample_rates(model)[0],
-        "__type__": "update",
+        name: rates for name, rates in data.items() if isinstance(rates, dict) and rates
     }
-
-
-def download_handler(is_custom, model, sample_rate, url_g, url_d):
-    if is_custom:
-        download_pretrained_model(
-            None,
-            None,
-            url_g.replace("?download=true", ""),
-            url_d.replace("?download=true", ""),
-        )
-    else:
-        download_pretrained_model(model, sample_rate, "", "")
 
 
 def download_tab():
@@ -188,6 +84,28 @@ def download_tab():
             else:
                 gr.Info(result)
         return result
+
+    catalog = fetch_pretrained_data()
+    default_model = "Titan" if "Titan" in catalog else next(iter(catalog), None)
+    rates = list(catalog.get(default_model, {}))
+
+    def update_sample_rate_dropdown(model):
+        choices = list(catalog.get(model, {}))
+        return gr.update(choices=choices, value=choices[0] if choices else None)
+
+    def download_handler(is_custom, model, sample_rate, url_g, url_d):
+        if not is_custom:
+            paths = catalog.get(model, {}).get(sample_rate)
+            if not isinstance(paths, dict) or not all(paths.get(k) for k in ("G", "D")):
+                raise gr.Error("Select a valid pretrained pair or provide custom URLs.")
+            url_g, url_d = [
+                f"https://huggingface.co/{paths[key]}" for key in ("G", "D")
+            ]
+        if not (url_g or url_d):
+            raise gr.Error(i18n("Please provide at least one URL."))
+        gr.Info(i18n("Downloading pretrained model..."))
+        call("download-pretrained", generator=url_g, discriminator=url_d)
+        gr.Info(i18n("Pretrained model downloaded successfully!"))
 
     with step_card(
         1,
@@ -238,30 +156,30 @@ def download_tab():
         description="Download base pretrained models or use custom URLs.",
     ):
         with gr.Column():
-            with gr.Column(visible=True) as default:
+            with gr.Column(visible=bool(catalog)) as default:
                 pretrained_model = gr.Dropdown(
                     label=i18n("Pretrained"),
                     info=i18n("Select the pretrained model you want to download."),
-                    choices=get_pretrained_list(),
-                    value="Titan",
+                    choices=list(catalog),
+                    value=default_model,
                     interactive=True,
                 )
                 pretrained_sample_rate = gr.Dropdown(
                     label=i18n("Sampling Rate"),
                     info=i18n("And select the sampling rate."),
-                    choices=get_pretrained_sample_rates(pretrained_model.value),
-                    value="40k",
+                    choices=rates,
+                    value="40k" if "40k" in rates else next(iter(rates), None),
                     interactive=True,
                     allow_custom_value=True,
                 )
 
-            with gr.Column(visible=False) as custom:
+            with gr.Column(visible=not catalog) as custom:
                 url_g = gr.Textbox(label=i18n("Pretrained G"), interactive=True)
                 url_d = gr.Textbox(label=i18n("Pretrained D"), interactive=True)
 
             use_custom = gr.Checkbox(
                 label=i18n("Custom Pretrained"),
-                value=False,
+                value=not catalog,
                 interactive=True,
             )
 

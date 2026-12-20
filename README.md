@@ -57,6 +57,10 @@ Check `./run-applio.sh cli system-info`. A ROCm runtime reports `"rocm": true`. 
 
 Keep existing voices and indexes together under `logs/<voice>/`. The engine stores shared predictors, embedders and pretrained weights in `models/`. Set `APPLIO_OFFLINE=1` to require local assets. Terminal progress updates in place, while `--json` keeps stdout machine-readable. Set `APPLIO_PROGRESS=never` for plain summaries or `always` for bars in a captured terminal.
 
+Gradio and the engine use the same settings file. Set `APPLIO_CONFIG_FILE` to choose a file or `APPLIO_CONFIG_DIR` to choose a directory. The default for Gradio is `assets/config.json`. Rebuild the engine when updating the UI so the CLI includes `download-pretrained`. The command accepts `--generator URL` and `--discriminator URL` and checks that every requested checkpoint loads before replacing existing files in `models/pretraineds/custom/`.
+
+Batch conversion keeps the usual `voice_output.wav` name for unique inputs. If a folder contains both `voice.wav` and `voice.flac`, the WAV outputs are `voice.wav_output.wav` and `voice.flac_output.wav`. When input and output share a folder, reruns skip matching outputs.
+
 ### Realtime latency
 
 In Gradio, open **Advanced Settings → Buffer & Latency** and set **Chunk Size (ms)** to **0** for automatic sizing. New configurations use this by default. Existing configurations keep their saved setting. The CLI accepts `--automatic-block-size`.
@@ -104,6 +108,8 @@ The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu1
 **Training.** The previous Rust build (`6ea5235`) took 38.43 s on this workload. The new trainer batches real and generated audio in each discriminator pass and uses LibTorch’s fused AdamW kernel on NVIDIA GPUs. Set `APPLIO_DISABLE_FUSED_ADAMW=1` to use the portable optimizer for comparison.
 
 **File conversion.** The Rust worker processed 29.7× real time. Python reached 3.9× with its usual cleanup and 21.1× with models kept in memory. All three converted the same five held-out clips twice after warmup (37.42 seconds of input) using the Rust voice, RMVPE, ContentVec and 0.3 retrieval. Consecutive requests used different clips.
+
+**Preprocessing short clips.** Sharing the resampling table across four workers reduced median time from 615 ms at `df50cce` to 469 ms (24% less). All 256 output WAV files were byte-identical. This separate test repeated the first second of five p225 recordings to make 256 mono 44.1 kHz PCM16 files. Each release build ran `preprocess --sample-rate 40000 --cpu-cores 4 --cut-preprocess skip` once to warm up, then five times including process startup. A dataset already at the target rate skips this resampling step.
 
 **Pitch edits.** A separate test changed the same clip from −5 to +5 semitones in 11 requests. Median latency was 45 ms for Rust and 115 ms for Python with cached models. The Rust worker keeps the last unsplit clip’s untuned pitch and features for up to 30 seconds of audio. It compares processed samples, clears the cache on model changes and skips reuse for CREPE and hybrids containing CREPE. Retrieval and synthesis run on every edit.
 

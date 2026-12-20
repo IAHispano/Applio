@@ -40,11 +40,11 @@ def plugins_tab():
             outputs=[dropbox],
         )
 
-    for plugin in os.listdir(
-        os.path.join(now_dir, "frontend", "tabs", "plugins", "installed")
-    ):
+    for plugin in plugins_core.current_folders:
         plugin_main = f"frontend.tabs.plugins.installed.{plugin}.plugin"
-        plugin_import = importlib.import_module(plugin_main)
-
-        with gr.TabItem(plugin):
-            plugin_import.applio_plugin()
+        try:
+            plugin_import = importlib.import_module(plugin_main)
+            with gr.TabItem(plugin):
+                plugin_import.applio_plugin()
+        except Exception as error:
+            print(f"Could not load plugin {plugin}: {error}")

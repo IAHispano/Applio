@@ -149,6 +149,57 @@ fn extract(src: &Path, stage: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+/// Keep partial files out of the training dropdown. Publish only after
+/// every requested archive can be read by the native checkpoint loader.
+pub fn pretrained(generator: Option<&str>, discriminator: Option<&str>) -> Result<Value> {
+    ensure!(
+        std::env::var_os("APPLIO_OFFLINE").is_none(),
+        "downloads disabled in offline mode"
+    );
+    let parent = settings::models().join("pretraineds");
+    let dest = parent.join("custom");
+    let _lock = crate::train::lock_directory(&dest)?;
+    let stage = tempfile::tempdir_in(&parent)?;
+    let mut names = Vec::<String>::new();
+    for (role, link) in [("G", generator), ("D", discriminator)] {
+        let Some(link) = link else { continue };
+        let url = source_url(link.trim())?;
+        let filename = url
+            .path_segments()
+            .and_then(|mut s| s.next_back())
+            .unwrap_or_default();
+        let filename = percent_encoding::percent_decode_str(filename).decode_utf8()?;
+        settings::validate_name(&filename)?;
+        let stem = Path::new(filename.as_ref())
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .context("missing filename")?;
+        let name = if stem.contains(role) {
+            format!("{stem}.pth")
+        } else {
+            format!("{role}_{stem}.pth")
+        };
+        ensure!(
+            !names.iter().any(|n| n.eq_ignore_ascii_case(&name)),
+            "duplicate pretrained filenames"
+        );
+        let path = stage.path().join(&name);
+        resources::fetch(url.as_str(), &path, None)?;
+        // Read one file at a time so missing or corrupt tensor data cannot
+        // replace a previously working pair, even when the metadata is valid.
+        checkpoint::load(&path, tch::Device::Cpu)
+            .with_context(|| format!("invalid {role} checkpoint"))?;
+        names.push(name);
+    }
+    ensure!(
+        !names.is_empty(),
+        "provide a generator or discriminator URL"
+    );
+    let files = names.iter().map(String::as_str).collect::<Vec<_>>();
+    crate::train::publish(&dest, stage.path(), &[], &files)?;
+    Ok(json!({"path":dest,"files":names}))
+}
+
 pub fn install(link: &str, name: Option<&str>, sha256: Option<&str>) -> Result<Value> {
     let root = settings::logs()?;
     fs::create_dir_all(&root)?;

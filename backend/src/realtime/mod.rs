@@ -215,14 +215,16 @@ impl Stream {
     pub fn change(&mut self, options: Options, config: StreamOptions) -> Result<()> {
         config.validate()?;
         let old = &self.config;
+        let previous_rate = self.converter.voice.rate();
         let reset = old.block_frame != config.block_frame
             || old.audio_sample_rate != config.audio_sample_rate
             || old.fade() != config.fade()
             || old.extra_convert_size != config.extra_convert_size
             || old.pass_through != config.pass_through
+            || self.converter.options.formant_shifting != options.formant_shifting
             || self.converter.options.pth_path != options.pth_path;
         self.converter.reconfigure(options, Purpose::Realtime)?;
-        if reset {
+        if reset || previous_rate != self.converter.voice.rate() {
             self.history = History::new(&config, self.converter.voice.rate());
         } else if old.vad_enabled != config.vad_enabled
             || old.vad_sensitivity != config.vad_sensitivity

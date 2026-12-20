@@ -1,30 +1,22 @@
-import os
+from frontend.preferences import read_preferences, save_preferences
 import sys
-import json
 import gradio as gr
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 from frontend.i18n.i18n import I18nAuto
 from frontend.realtime import AUDIO_SAMPLE_RATE
 
 i18n = I18nAuto()
 
-CONFIG_PATH = os.path.join(now_dir, "assets", "config.json")
 IS_WINDOWS = sys.platform == "win32"
 
 
 def _load():
     try:
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-            rt = cfg.get("realtime", {})
-            return (
-                rt.get("asio_enabled", False),
-                rt.get("audio_sample_rate", AUDIO_SAMPLE_RATE),
-            )
+        rt = read_preferences().get("realtime", {})
+        return rt.get("asio_enabled", False), rt.get(
+            "audio_sample_rate", AUDIO_SAMPLE_RATE
+        )
     except Exception as e:
         print(f"Error loading realtime audio settings: {e}")
     return False, AUDIO_SAMPLE_RATE
@@ -32,26 +24,14 @@ def _load():
 
 def _save_asio_enabled(value):
     try:
-        cfg = {}
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        cfg.setdefault("realtime", {})["asio_enabled"] = value
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
+        save_preferences(realtime={"asio_enabled": value})
     except Exception as e:
         print(f"Error saving asio_enabled: {e}")
 
 
 def _save_audio_sample_rate(value):
     try:
-        cfg = {}
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-        cfg.setdefault("realtime", {})["audio_sample_rate"] = value
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2, ensure_ascii=False)
+        save_preferences(realtime={"audio_sample_rate": value})
     except Exception as e:
         print(f"Error saving audio_sample_rate: {e}")
 

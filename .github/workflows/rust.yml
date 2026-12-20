@@ -32,6 +32,7 @@ jobs:
           python -m pip install -r requirements.txt
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      - run: cargo test --locked --lib ffmpeg_mono_exports -- --ignored
       - name: Train, resume, export and convert without downloading model weights
         run: cargo test --locked --test pipeline -- --ignored --test-threads=1
       - run: cargo build --locked

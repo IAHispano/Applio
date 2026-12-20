@@ -79,8 +79,11 @@ impl Resampler {
             phases,
         }
     }
+    pub fn is_identity(&self) -> bool {
+        self.input == self.output
+    }
     pub fn process(&self, x: &[f32]) -> Vec<f32> {
-        if self.input == self.output {
+        if self.is_identity() {
             return x.to_owned();
         }
         let len = (x.len() * self.output).div_ceil(self.input);

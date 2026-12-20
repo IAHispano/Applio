@@ -1,138 +1,111 @@
-import os, sys, shutil
-import json
-import gradio as gr
-import zipfile
+import importlib.util
+import os
+from pathlib import Path
+import shutil
 import subprocess
+import sys
+import tempfile
+import zipfile
+
+import gradio as gr
 
 from frontend.i18n.i18n import I18nAuto
+from frontend.preferences import read_preferences, save_preferences
+from frontend.tabs.settings.sections.restart import restart_applio
 
 i18n = I18nAuto()
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
-
-from frontend.tabs.settings.sections.restart import restart_applio
-
-plugins_path = os.path.join(now_dir, "frontend", "tabs", "plugins", "installed")
-if not os.path.exists(plugins_path):
-    os.makedirs(plugins_path)
-json_file_path = os.path.join(now_dir, "assets", "config.json")
-current_folders = os.listdir(plugins_path)
+plugins_path = Path(__file__).parent / "installed"
+plugins_path.mkdir(parents=True, exist_ok=True)
+current_folders = sorted(
+    entry.name for entry in plugins_path.iterdir() if (entry / "plugin.py").is_file()
+)
 
 
-def get_existing_folders():
-    if os.path.exists(json_file_path):
-        with open(json_file_path, "r", encoding="utf-8") as file:
-            config = json.load(file)
-            return config["plugins"]
+def install_requirements(folder):
+    requirements = folder / "requirements.txt"
+    if not requirements.is_file():
+        return
+    if "APPLIO_OFFLINE" in os.environ:
+        raise RuntimeError("Plugin dependencies cannot be installed in offline mode")
+    if importlib.util.find_spec("pip"):
+        command = [sys.executable, "-m", "pip", "install"]
     else:
-        return []
-
-
-def save_existing_folders(existing_folders):
-    with open(json_file_path, "r", encoding="utf-8") as file:
-        config = json.load(file)
-        config["plugins"] = existing_folders
-    with open(json_file_path, "w", encoding="utf-8") as file:
-        json.dump(config, file, indent=2, ensure_ascii=False)
+        command = ["uv", "pip", "install", "--python", sys.executable]
+    subprocess.run([*command, "-r", str(requirements)], check=True)
 
 
 def save_plugin_dropbox(dropbox):
-    if "zip" not in dropbox:
+    if not dropbox or Path(dropbox).suffix.lower() != ".zip":
         raise gr.Error(
-            message=i18n(
-                "The file you dropped is not a valid plugin.zip. Please try again."
-            )
+            i18n("The file you dropped is not a valid plugin.zip. Please try again.")
         )
-    else:
-        file_name = os.path.basename(dropbox)
-        folder_name = file_name.split(".zip")[0]
-        folder_path = os.path.join(plugins_path, folder_name)
-        zip_file_path = os.path.join(plugins_path, file_name)
 
-        if os.path.exists(folder_name):
-            os.remove(folder_name)
-
-        shutil.move(dropbox, os.path.join(plugins_path, file_name))
-        print("Proceeding with the extraction...")
-
-        with zipfile.ZipFile(zip_file_path, "r") as zip_ref:
-            zip_ref.extractall(plugins_path)
-        os.remove(zip_file_path)
-
-        if os.path.exists(os.path.join(folder_path, "requirements.txt")):
-            if os.name == "nt":
-                subprocess.run(
-                    [
-                        os.path.join("env", "python.exe"),
-                        "-m",
-                        "pip",
-                        "install",
-                        "-r",
-                        os.path.join(folder_path, "requirements.txt"),
-                    ]
-                )
-            else:
-                subprocess.run(
-                    [
-                        "python",
-                        "-m",
-                        "pip",
-                        "install",
-                        "-r",
-                        os.path.join(folder_path, "requirements.txt"),
-                    ]
-                )
+    # Unpack outside the import path. A malformed archive or failed dependency
+    # installation must leave the previous version and other plugins untouched.
+    with tempfile.TemporaryDirectory(dir=plugins_path.parent) as tmp:
+        stage = Path(tmp)
+        unpacked = stage / "unpacked"
+        unpacked.mkdir()
+        with zipfile.ZipFile(dropbox) as archive:
+            archive.extractall(unpacked)
+        if (unpacked / "plugin.py").is_file():
+            source = unpacked
+            name = Path(dropbox).stem
         else:
-            print("No requirements.txt file found in the plugin folder.")
-
-        save_existing_folders(get_existing_folders() + [folder_name])
-
-        print(
-            f"{folder_name} plugin installed in {plugins_path}! Restarting applio to apply the changes."
-        )
-        gr.Info(
-            i18n(
-                "{} plugin installed in {}! Restarting applio to apply the changes."
-            ).format(folder_name, plugins_path)
-        )
-        restart_applio()
-    return None
+            candidates = list(unpacked.glob("*/plugin.py"))
+            if len(candidates) != 1 or not candidates[0].is_file():
+                raise gr.Error("Expected one plugin folder containing plugin.py.")
+            source = candidates[0].parent
+            name = source.name
+        target = plugins_path / name
+        if not name.strip(". ") or "." in name or target.is_symlink():
+            raise gr.Error("Invalid plugin folder name.")
+        if target.exists():
+            if not (target / "plugin.py").is_file():
+                raise gr.Error("A different folder already uses that name.")
+            # Keep settings and data added since the previous installation.
+            pending = stage / "updated"
+            shutil.copytree(target, pending, symlinks=True)
+            if any(path.is_symlink() for path in pending.rglob("*")):
+                raise gr.Error("Cannot update a plugin containing symbolic links.")
+            shutil.copytree(source, pending, dirs_exist_ok=True)
+            install_requirements(source)
+            # Keep the backup outside temporary cleanup if rollback also fails.
+            recovery = Path(tempfile.mkdtemp(dir=plugins_path.parent))
+            backup = recovery / name
+            target.rename(backup)
+            try:
+                pending.rename(target)
+            except OSError:
+                backup.rename(target)
+                recovery.rmdir()
+                raise
+            shutil.rmtree(recovery)
+        else:
+            install_requirements(source)
+            source.rename(target)
+    installed = read_preferences().get("plugins", [])
+    save_preferences(plugins=sorted(set(installed) | {name}))
+    gr.Info(
+        i18n(
+            "{} plugin installed in {}! Restarting applio to apply the changes."
+        ).format(name, plugins_path)
+    )
+    restart_applio()
 
 
 def check_new_folders():
-    existing_folders = get_existing_folders()
-    new_folders = set(current_folders) - set(existing_folders)
-    save_existing_folders(current_folders)
-    if new_folders:
-        for new_folder in new_folders:
-            complete_path = os.path.join(plugins_path, new_folder)
-            print(f"New plugin {new_folder} found, installing it...")
-
-            if os.path.exists(os.path.join(complete_path, "requirements.txt")):
-                if os.name == "nt":
-                    subprocess.run(
-                        [
-                            os.path.join("env", "python.exe"),
-                            "-m",
-                            "pip",
-                            "install",
-                            "-r",
-                            os.path.join(complete_path, "requirements.txt"),
-                        ]
-                    )
-                else:
-                    subprocess.run(
-                        [
-                            "python",
-                            "-m",
-                            "pip",
-                            "install",
-                            "-r",
-                            os.path.join(complete_path, "requirements.txt"),
-                        ]
-                    )
-            else:
-                print("No requirements.txt file found in the plugin folder.")
-        print("Plugins checked and installed! Restarting applio to apply the changes.")
-        restart_applio()
+    existing = read_preferences().get("plugins", [])
+    installed = []
+    for name in current_folders:
+        if name not in existing:
+            try:
+                install_requirements(plugins_path / name)
+            except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+                print(f"Skipping plugin {name}: {error}")
+                continue
+        installed.append(name)
+    current_folders[:] = installed
+    if installed != existing:
+        save_preferences(plugins=installed)

@@ -186,7 +186,7 @@ macro_rules! by_format {
 struct Output {
     _stream: cpal::Stream,
     queue: Producer<f32>,
-    resample: Resampler,
+    resample: Option<Resampler>,
 }
 impl Output {
     fn new(
@@ -213,19 +213,28 @@ impl Output {
         Ok(Self {
             _stream: stream,
             queue,
-            resample: Resampler::new(rate, cfg.sample_rate().0, Quality::Realtime),
+            resample: (rate != cfg.sample_rate().0)
+                .then(|| Resampler::new(rate, cfg.sample_rate().0, Quality::Realtime)),
         })
     }
     fn send(&mut self, block: &[f32], gain: f32) {
-        let samples = self.resample.process(block);
-        // Drop an entire block if playback has stalled. Never enqueue a
-        // partial block and never wait in a callback for the model.
-        if self.queue.slots() < samples.len() {
-            return;
+        let resampled = self.resample.as_ref().map(|r| r.process(block));
+        let samples = resampled.as_deref().unwrap_or(block);
+        enqueue(&mut self.queue, samples, gain);
+    }
+}
+
+fn enqueue(queue: &mut Producer<f32>, samples: &[f32], gain: f32) {
+    // Drop an entire block if playback has stalled. Never enqueue a
+    // partial block and never wait in a callback for the model.
+    if gain == 1. {
+        let _ = queue.push_entire_slice(samples);
+    } else if let Ok(mut chunk) = queue.write_chunk(samples.len()) {
+        let (a, b) = chunk.as_mut_slices();
+        for (dest, sample) in a.iter_mut().chain(b).zip(samples) {
+            *dest = sample * gain;
         }
-        for sample in samples {
-            let _ = self.queue.push(sample * gain);
-        }
+        chunk.commit_all();
     }
 }
 
@@ -313,12 +322,15 @@ impl Devices {
             return Ok(None);
         }
         // Prefer recent input when the GPU falls behind.
-        for _ in 0..(ready / self.frames - 1) * self.frames {
-            let _ = self.input.pop();
+        let stale = (ready / self.frames - 1) * self.frames;
+        if stale > 0 {
+            self.input.read_chunk(stale)?.commit_all();
         }
-        let raw = (0..self.frames)
-            .map(|_| self.input.pop().unwrap_or_default())
-            .collect::<Vec<_>>();
+        let mut raw = vec![0.; self.frames];
+        self.input.pop_entire_slice(&mut raw)?;
+        if self.frames == block && self.resample.is_identity() {
+            return Ok(Some(raw));
+        }
         let mut x = self.resample.process(&raw);
         x.resize(block, 0.);
         Ok(Some(x))
@@ -327,6 +339,26 @@ impl Devices {
         self.output.send(block, cfg.output_audio_gain);
         if let Some(monitor) = &mut self.monitor {
             monitor.send(block, cfg.monitor_audio_gain);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn playback_wraps_and_drops_only_whole_blocks() {
+        for gain in [1., 0.5] {
+            let (mut output, mut input) = RingBuffer::new(4);
+            enqueue(&mut output, &[1., 2., 3.], gain);
+            enqueue(&mut output, &[4., 5.], gain);
+            assert_eq!(input.slots(), 3);
+            input.read_chunk(2).unwrap().commit_all();
+            enqueue(&mut output, &[6., 7., 8.], gain);
+            let mut block = [0.; 4];
+            input.pop_entire_slice(&mut block).unwrap();
+            assert_eq!(block, [3., 6., 7., 8.].map(|x| x * gain));
         }
     }
 }

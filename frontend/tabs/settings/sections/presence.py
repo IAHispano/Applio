@@ -1,29 +1,18 @@
-import os
-import sys
+from frontend.preferences import read_preferences, save_preferences
 import gradio as gr
-import json
 from frontend.i18n.i18n import I18nAuto
 from frontend.discord_presence import RPCManager
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
-config_file = os.path.join(now_dir, "assets", "config.json")
 
 
 def load_config_presence():
-    with open(config_file, "r", encoding="utf8") as file:
-        config = json.load(file)
-        return config["discord_presence"]
+    return read_preferences()["discord_presence"]
 
 
 def save_config(value):
-    with open(config_file, "r", encoding="utf8") as file:
-        config = json.load(file)
-        config["discord_presence"] = value
-    with open(config_file, "w", encoding="utf8") as file:
-        json.dump(config, file, indent=2)
+    save_preferences(discord_presence=value)
 
 
 def presence_tab():

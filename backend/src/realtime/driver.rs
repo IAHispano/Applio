@@ -256,7 +256,9 @@ pub fn worker(device: Device, hardware: bool) -> Result<()> {
             ipc::reply(id, Ok(json!({"type":"pong"})))?;
         } else if let Some(live) = active.as_mut() {
             ipc::reply(id, live.handle(&req, false))?;
-        } else if req["command"] != "shutdown" {
+        } else if matches!(req["command"].as_str(), Some("stop" | "shutdown")) {
+            ipc::reply(id, Ok(json!({"type":"stopped","path":null})))?;
+        } else {
             ipc::reply(id, Err(anyhow::anyhow!("open a voice first")))?;
         }
         if req["command"] == "shutdown" || req["command"] == "stop" {

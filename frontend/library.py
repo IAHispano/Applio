@@ -5,10 +5,23 @@ import os
 from pathlib import Path
 import re
 import shutil
+import tempfile
 
 from frontend.applio_engine import get_speakers_id, query, speaker_ids, system_info
 
-CUSTOM = Path(system_info()["models"]) / "embedders" / "embedders_custom"
+_MODELS = Path(system_info()["models"])
+CUSTOM = _MODELS / "embedders" / "embedders_custom"
+CUSTOM_PRETRAINEDS = _MODELS / "pretraineds" / "custom"
+
+
+def import_file(source, destination):
+    """Replace a successful upload only after its complete copy is on disk."""
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
+        pending = Path(stage) / "upload"
+        shutil.copyfile(source, pending)
+        pending.replace(destination)
 
 
 def get_files(type="model"):
@@ -59,7 +72,7 @@ def create_folder_and_move_files(folder_name, bin_file, config_file):
             dest = folder / Path(source).name
             if dest.is_symlink():
                 return "Invalid embedder file."
-            shutil.copyfile(source, dest)
+            import_file(source, dest)
     return f"Files copied to folder {folder}"
 
 

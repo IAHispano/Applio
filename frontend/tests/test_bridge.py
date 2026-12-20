@@ -1,6 +1,8 @@
 """Integration tests for the UI's persistent queries and audio transport."""
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -69,3 +71,32 @@ class BridgeTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     worker.audio_block(audio)
             self.assertEqual(worker.request("ping", timeout=5)["type"], "pong")
+
+            self.assertEqual(worker.request("shutdown", timeout=5)["type"], "stopped")
+
+    def test_bad_reply_terminates_worker(self):
+        script = """
+import sys
+print('{"type":"ready"}', flush=True)
+sys.stdin.readline()
+print('malformed', flush=True)
+sys.stdin.readline()
+"""
+        child = subprocess.Popen(
+            [sys.executable, "-c", script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        with (
+            patch.object(engine, "_spawn", return_value=child),
+            engine.Worker("worker") as worker,
+        ):
+            with self.assertRaisesRegex(
+                engine.EngineError, "Invalid Applio worker response"
+            ):
+                worker.request("ping", timeout=5)
+            child.wait(timeout=5)
+            with self.assertRaises(engine.EngineError):
+                worker.request("ping", timeout=5)

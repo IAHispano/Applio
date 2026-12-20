@@ -174,8 +174,15 @@ impl Audio {
         let output = tmp.path().join(format!("output.{ext}"));
         write_wav(&input, &self.samples, self.rate, true)?;
         let mut cmd = ffmpeg();
-        cmd.arg("-i").arg(&input).args(["-c:a", codec]);
-        if codec != "flac" {
+        // Hound marks a single float channel as front-left. Relabel it
+        // explicitly without applying the gain of a stereo-to-mono downmix.
+        cmd.arg("-i")
+            .arg(&input)
+            .args(["-af", "pan=mono|c0=c0", "-c:a", codec]);
+        if codec == "libopus" {
+            // Opus cannot encode common 32, 40 or 44.1 kHz voice rates.
+            cmd.args(["-ar", "48000"]);
+        } else if codec != "flac" {
             let rate = [8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000]
                 .into_iter()
                 .min_by_key(|r| self.rate.abs_diff(*r))
@@ -254,6 +261,28 @@ mod tests {
             reflect(&[1., 2., 3.], 4),
             [1., 2., 3., 2., 1., 2., 3., 2., 1., 2., 3.]
         );
+    }
+    #[test]
+    #[ignore = "requires FFmpeg with Opus, MP3, Vorbis and AAC encoders"]
+    fn ffmpeg_mono_exports() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let audio = Audio {
+            rate: 44100,
+            samples: (0..22050).map(|i| (i as f32 * 0.1).sin() * 0.5).collect(),
+        };
+        for ext in ["opus", "mp3", "flac", "ogg", "m4a", "aac"] {
+            let path = tmp.path().join(format!("test.{ext}"));
+            audio.save(&path)?;
+            let decoded = Audio::load(&path)?;
+            assert_eq!(
+                decoded.rate,
+                if ext == "opus" { 48000 } else { 44100 },
+                "{ext}"
+            );
+            assert!((decoded.duration() - audio.duration()).abs() < 0.1, "{ext}");
+            assert!((peak(&decoded.samples) - 0.5).abs() < 0.1, "{ext}");
+        }
+        Ok(())
     }
     #[test]
     fn wav_round_trip() -> Result<()> {

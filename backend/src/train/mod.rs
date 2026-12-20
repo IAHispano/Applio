@@ -50,7 +50,7 @@ fn lock(dir: &Path) -> Result<fs::File> {
     lock_directory(dir)
 }
 
-fn lock_directory(dir: &Path) -> Result<fs::File> {
+pub(crate) fn lock_directory(dir: &Path) -> Result<fs::File> {
     fs::create_dir_all(dir)?;
     let handle = fs::File::options()
         .create(true)
@@ -86,7 +86,7 @@ const FEATURES: [&str; 3] = ["extracted", "f0", "f0_voiced"];
 
 /// Publish an experiment stage only after all workers have succeeded. Roll
 /// back earlier moves on an I/O failure. Keep any unrelated user files.
-fn publish(dir: &Path, stage: &Path, folders: &[&str], files: &[&str]) -> Result<()> {
+pub(crate) fn publish(dir: &Path, stage: &Path, folders: &[&str], files: &[&str]) -> Result<()> {
     let backup = tempfile::tempdir_in(dir)?;
     let mut moves: Vec<(PathBuf, PathBuf)> = Vec::new();
     for &folder in folders {

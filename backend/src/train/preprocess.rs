@@ -3,6 +3,7 @@ use crate::audio::{self, Audio, Quality, Resampler};
 use clap::{Args, ValueEnum};
 use rayon::prelude::*;
 use std::ops::Range;
+use std::sync::OnceLock;
 use walkdir::WalkDir;
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -131,13 +132,28 @@ impl Preprocess {
             }
         }
     }
-    fn process(&self, path: &Path, idx: usize, sid: u16, dest: &Path) -> Result<(usize, usize)> {
+    fn process(
+        &self,
+        path: &Path,
+        idx: usize,
+        sid: u16,
+        dest: &Path,
+        shared: &OnceLock<(u32, Resampler)>,
+    ) -> Result<(usize, usize)> {
         let audio = Audio::load(path)?;
         let sr = self.sample_rate;
         let mut x = if audio.rate == sr {
             audio.samples
         } else {
-            Resampler::new(audio.rate, sr, Quality::Training).process(&audio.samples)
+            // The polyphase table is immutable. Share it across the pool for
+            // the first rate, without retaining unbounded tables for mixed sets.
+            let build = || Resampler::new(audio.rate, sr, Quality::Training);
+            let (rate, resampler) = shared.get_or_init(|| (audio.rate, build()));
+            if *rate == audio.rate {
+                resampler.process(&audio.samples)
+            } else {
+                build().process(&audio.samples)
+            }
         };
         if self.process_effects {
             audio::high_pass(&mut x, sr);
@@ -171,9 +187,14 @@ impl Preprocess {
         let root = fs::canonicalize(&self.dataset_path)
             .with_context(|| format!("opening dataset {}", self.dataset_path.display()))?;
         ensure!(root.is_dir(), "the dataset must be a directory");
+        let experiment = fs::canonicalize(&dir)?;
         ensure!(
-            !fs::canonicalize(&dir)?.starts_with(&root),
+            !experiment.starts_with(&root),
             "the experiment directory cannot be inside the dataset"
+        );
+        ensure!(
+            !root.starts_with(experiment.join("sliced_audios")),
+            "the dataset cannot be inside the generated sliced_audios directory"
         );
         let mut sources = Vec::new();
         for entry in WalkDir::new(&root).sort_by_file_name() {
@@ -217,12 +238,13 @@ impl Preprocess {
             pool.current_num_threads()
         );
         let progress = crate::progress::Progress::new("Preprocessing", sources.len());
+        let shared = OnceLock::new();
         let (samples, slices) = pool.install(|| {
             sources
                 .par_iter()
                 .enumerate()
                 .map(|(i, (path, sid))| {
-                    self.process(path, i, *sid, &dest)
+                    self.process(path, i, *sid, &dest, &shared)
                         .inspect(|_| progress.inc())
                         .with_context(|| format!("preprocessing {}", path.display()))
                 })

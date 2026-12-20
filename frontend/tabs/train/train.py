@@ -1,4 +1,6 @@
 from frontend.library import (
+    CUSTOM_PRETRAINEDS,
+    import_file,
     create_folder_and_move_files,
     refresh_embedders_folders,
     path_choices,
@@ -46,19 +48,15 @@ sup_audioext = {
 }
 
 # Custom Pretraineds
-pretraineds_custom_path = os.path.join(now_dir, "models", "pretraineds", "custom")
-
-pretraineds_custom_path_relative = os.path.relpath(pretraineds_custom_path, now_dir)
-
-os.makedirs(pretraineds_custom_path_relative, exist_ok=True)
+CUSTOM_PRETRAINEDS.mkdir(parents=True, exist_ok=True)
 
 
 def get_pretrained_list(suffix):
     return [
         os.path.join(dirpath, filename)
-        for dirpath, _, filenames in os.walk(pretraineds_custom_path_relative)
+        for dirpath, _, filenames in os.walk(CUSTOM_PRETRAINEDS)
         for filename in filenames
-        if filename.endswith(".pth") and suffix in filename
+        if filename.lower().endswith(".pth") and suffix in filename
     ]
 
 
@@ -127,7 +125,7 @@ def refresh_models_and_datasets():
 
 # Drop Model
 def save_drop_model(dropbox):
-    if ".pth" not in dropbox:
+    if not dropbox or not dropbox.lower().endswith(".pth"):
         gr.Info(
             i18n(
                 "The file you dropped is not a valid pretrained file. Please try again."
@@ -135,10 +133,8 @@ def save_drop_model(dropbox):
         )
     else:
         file_name = os.path.basename(dropbox)
-        pretrained_path = os.path.join(pretraineds_custom_path_relative, file_name)
-        if os.path.exists(pretrained_path):
-            os.remove(pretrained_path)
-        shutil.copy(dropbox, pretrained_path)
+        pretrained_path = os.path.join(CUSTOM_PRETRAINEDS, file_name)
+        import_file(dropbox, pretrained_path)
         gr.Info(
             i18n(
                 "Click the refresh button to see the pretrained file in the dropdown menu."
@@ -164,12 +160,8 @@ def save_drop_dataset_audio(dropbox, dataset_name):
             dataset_name = format_title(dataset_name)
             audio_file = format_title(os.path.basename(dropbox))
             dataset_path = os.path.join(now_dir, "assets", "datasets", dataset_name)
-            if not os.path.exists(dataset_path):
-                os.makedirs(dataset_path)
             destination_path = os.path.join(dataset_path, audio_file)
-            if os.path.exists(destination_path):
-                os.remove(destination_path)
-            shutil.copy(dropbox, destination_path)
+            import_file(dropbox, destination_path)
             gr.Info(
                 i18n(
                     "The audio file has been successfully added to the dataset. Please click the preprocess button."

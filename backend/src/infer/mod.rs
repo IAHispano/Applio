@@ -137,7 +137,7 @@ pub struct Converter {
     index: Option<Index>,
     stream_index: Option<crate::index::StreamIndex>,
     voice_stamp: Option<(u64, std::time::SystemTime)>,
-    index_stamp: Option<(u64, std::time::SystemTime)>,
+    index_stamp: Option<(PathBuf, u64, std::time::SystemTime)>,
     pub options: Options,
     pub device: Device,
 }
@@ -145,7 +145,7 @@ fn stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
     let meta = settings::resolve(path).ok()?.metadata().ok()?;
     Some((meta.len(), meta.modified().ok()?))
 }
-pub fn load_index(path: Option<&Path>) -> Result<Option<Index>> {
+fn index_path(path: Option<&Path>) -> Result<Option<PathBuf>> {
     let Some(path) = path.filter(|p| !p.as_os_str().is_empty()) else {
         return Ok(None);
     };
@@ -155,7 +155,21 @@ pub fn load_index(path: Option<&Path>) -> Result<Option<Index>> {
     {
         path = path.with_file_name(file.replace("trained", "added"));
     }
-    Ok(Some(Index::load(&path)?))
+    Ok(Some(path))
+}
+pub fn load_index(path: Option<&Path>) -> Result<Option<Index>> {
+    index_path(path)?.as_deref().map(Index::load).transpose()
+}
+fn index_stamp(options: &Options) -> Result<Option<(PathBuf, u64, std::time::SystemTime)>> {
+    if options.index_rate == 0. {
+        return Ok(None);
+    }
+    // Legacy "trained" references can resolve to an "added" file.
+    // Track the file actually used, including replacements and deletion.
+    Ok(index_path(options.index_path.as_deref())?.and_then(|path| {
+        let meta = path.metadata().ok()?;
+        Some((path, meta.len(), meta.modified().ok()?))
+    }))
 }
 impl Converter {
     pub fn new(options: Options, device: Device, purpose: Purpose) -> Result<Self> {
@@ -190,7 +204,7 @@ impl Converter {
                 None
             },
             voice_stamp: stamp(&options.pth_path),
-            index_stamp: options.index_path.as_deref().and_then(stamp),
+            index_stamp: index_stamp(&options)?,
             voice,
             index,
             predictor,
@@ -206,7 +220,7 @@ impl Converter {
         let old = &self.options;
         let device = self.device;
         let voice_stamp = stamp(&options.pth_path);
-        let index_stamp = options.index_path.as_deref().and_then(stamp);
+        let index_stamp = index_stamp(&options)?;
         let voice = (options.pth_path != old.pth_path
             || self.voice_stamp != voice_stamp
             || options.inference_engine != old.inference_engine
@@ -518,30 +532,60 @@ impl Converter {
         Ok(path)
     }
     pub fn batch(&mut self, input: &Path, output: &Path) -> Result<Vec<PathBuf>> {
-        let mut files = std::fs::read_dir(input)?
-            .map(|e| e.map(|e| e.path()))
-            .collect::<std::io::Result<Vec<_>>>()?;
-        files.retain(|p| p.is_file() && audio::supported(p));
-        files.sort();
-        ensure!(!files.is_empty(), "no audio files in {}", input.display());
+        let jobs = batch_jobs(input, output, self.options.export_format)?;
         let mut done = Vec::new();
-        let progress = crate::progress::Progress::new("Converting", files.len());
-        for file in &files {
-            let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-            let dest = output.join(format!(
-                "{stem}_output.{}",
-                self.options.export_format.ext()
-            ));
-            if !dest.exists() {
-                done.push(self.file(file, &dest)?);
+        let progress = crate::progress::Progress::new("Converting", jobs.len());
+        for (file, dest) in &jobs {
+            if !dest.try_exists()? {
+                done.push(self.file(file, dest)?);
             }
             progress.inc();
         }
-        if done.len() != files.len() {
-            eprintln!("Skipped {} existing outputs", files.len() - done.len());
+        if done.len() != jobs.len() {
+            eprintln!("Skipped {} existing outputs", jobs.len() - done.len());
         }
         Ok(done)
     }
+}
+
+/// Resolve names before writing anything. Distinguish files like voice.wav
+/// and voice.flac, and avoid reprocessing this batch's outputs on a rerun.
+fn batch_jobs(input: &Path, output: &Path, format: Format) -> Result<Vec<(PathBuf, PathBuf)>> {
+    use std::collections::{HashMap, HashSet};
+    let mut files = std::fs::read_dir(input)?
+        .map(|e| e.map(|e| e.path()))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    files.retain(|p| p.is_file() && audio::supported(p));
+    files.sort();
+    ensure!(!files.is_empty(), "no audio files in {}", input.display());
+    let mut counts = HashMap::new();
+    for file in &files {
+        *counts
+            .entry(file.file_stem().unwrap_or_default())
+            .or_insert(0usize) += 1;
+    }
+    let mut targets = HashSet::new();
+    let mut jobs = Vec::with_capacity(files.len());
+    for file in &files {
+        let stem = file.file_stem().unwrap_or_default();
+        let mut name = if counts[stem] > 1 {
+            file.file_name().unwrap_or_default()
+        } else {
+            stem
+        }
+        .to_owned();
+        name.push(format!("_output.{}", format.ext()));
+        ensure!(
+            targets.insert(name.clone()),
+            "multiple inputs would produce {}",
+            name.to_string_lossy()
+        );
+        jobs.push((file.clone(), output.join(name)));
+    }
+    if output.is_dir() && input.canonicalize()? == output.canonicalize()? {
+        jobs.retain(|(file, _)| !targets.contains(file.file_name().unwrap_or_default()));
+    }
+    Ok(jobs)
 }
 
 /// Choose low-energy boundaries near the target chunk length. Keep two
@@ -619,6 +663,50 @@ impl Voice {
             (0..n).contains(&sid),
             "speaker ID {sid} outside the range 0..{n}"
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn batch_names_are_distinct_and_repeatable() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        for name in ["a.wav", "a.flac", "b.wav"] {
+            std::fs::write(root.join(name), [])?;
+        }
+        let jobs = batch_jobs(root, root, Format::Wav)?;
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(jobs[0].1, root.join("a.flac_output.wav"));
+        assert_eq!(jobs[1].1, root.join("a.wav_output.wav"));
+        assert_eq!(jobs[2].1, root.join("b_output.wav"));
+        for (_, out) in &jobs {
+            std::fs::write(out, [])?;
+        }
+        assert_eq!(jobs, batch_jobs(root, root, Format::Wav)?);
+        Ok(())
+    }
+    #[test]
+    fn legacy_index_tracks_the_file_actually_loaded() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let trained = tmp.path().join("trained_voice.index");
+        let added = tmp.path().join("added_voice.index");
+        let options = Options {
+            index_path: Some(trained.clone()),
+            ..Options::default()
+        };
+        std::fs::write(&added, b"first")?;
+        let initial = index_stamp(&options)?;
+        assert_eq!(initial.as_ref().unwrap().0, added);
+        std::fs::write(&added, b"updated")?;
+        assert_ne!(initial, index_stamp(&options)?);
+        std::fs::write(&trained, b"first")?;
+        assert_eq!(index_stamp(&options)?.unwrap().0, trained);
+        std::fs::remove_file(trained)?;
+        std::fs::remove_file(added)?;
+        assert!(index_stamp(&options)?.is_none());
         Ok(())
     }
 }

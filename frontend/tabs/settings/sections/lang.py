@@ -1,14 +1,10 @@
-import os, sys
-import json
+from frontend.preferences import read_preferences, save_preferences
 import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
 
-config_file = os.path.join(now_dir, "assets", "config.json")
 
 AUTO_LANGUAGE = "Language automatically detected in the system"
 
@@ -68,29 +64,16 @@ def get_language_choices():
 
 
 def get_language_settings():
-    with open(config_file, "r", encoding="utf8") as file:
-        config = json.load(file)
-
-    if config["lang"]["override"] == False:
-        return AUTO_LANGUAGE
-    else:
-        return config["lang"]["selected_lang"]
+    lang = read_preferences()["lang"]
+    return lang["selected_lang"] if lang["override"] else AUTO_LANGUAGE
 
 
 def save_lang_settings(selected_language):
-    with open(config_file, "r", encoding="utf8") as file:
-        config = json.load(file)
-
-    if selected_language == AUTO_LANGUAGE:
-        config["lang"]["override"] = False
-    else:
-        config["lang"]["override"] = True
-        config["lang"]["selected_lang"] = selected_language
-
+    lang = {"override": selected_language != AUTO_LANGUAGE}
+    if lang["override"]:
+        lang["selected_lang"] = selected_language
+    save_preferences(lang=lang)
     gr.Info(i18n("Language have been saved. Restart Applio to apply the changes."))
-
-    with open(config_file, "w", encoding="utf8") as file:
-        json.dump(config, file, indent=2)
 
 
 def lang_tab():

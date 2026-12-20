@@ -257,17 +257,19 @@ class Worker:
                             or not 0 < size <= 192000 * 4
                             or size % 4
                         ):
-                            self.terminate()
-                            return
+                            raise ValueError("invalid PCM length")
                         audio = stream.read(size)
                         if len(audio) != size:
-                            return
+                            raise ValueError("incomplete PCM block")
                         message["audio"] = audio
                     if message["type"] == "latency":
                         self.latency = message["latency_ms"]
                         self.volume = message["volume"]
                     else:
                         self._responses.put(message)
+        except (ValueError, KeyError, TypeError, OSError) as exc:
+            self._responses.put(EngineError(f"Invalid Applio worker response: {exc}"))
+            self.terminate()
         finally:
             self._responses.put(None)
 
@@ -277,6 +279,8 @@ class Worker:
         except queue.Empty as exc:
             self.terminate()
             raise EngineError("Timed out waiting for the Applio worker") from exc
+        if isinstance(response, EngineError):
+            raise response
         if response is None:
             self._forwarder.join(timeout=1)
             raise _failed(self.process, self._tail)
@@ -314,7 +318,11 @@ class Worker:
             )
 
     def _request(self, command, timeout, data, payload=None):
-        if self.process.poll() is not None or self.process.stdin.closed:
+        if (
+            self.process.poll() is not None
+            or self.process.stdin.closed
+            or not self._reader.is_alive()
+        ):
             raise _failed(self.process, self._tail)
         ident = next(self._sequence)
         line = json.dumps(dict(data, command=command, id=ident), allow_nan=False)
@@ -359,7 +367,11 @@ class Worker:
             except subprocess.TimeoutExpired:
                 self.process.kill()
                 self.process.wait()
-            self.process.stdin.close()
+            try:
+                self.process.stdin.close()
+            except OSError:
+                # The child may have exited with buffered input still pending.
+                pass
             self._reader.join(timeout=1)
             self._forwarder.join(timeout=1)
 

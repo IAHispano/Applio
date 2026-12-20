@@ -1,14 +1,9 @@
-import os
-import sys
-import json
+from frontend.preferences import read_preferences, save_preferences
 import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
-config_file = os.path.join(now_dir, "assets", "config.json")
 
 # Keep in sync with rmvpe_high_register in assets/config_template.json.
 DEFAULTS = {"enabled": False, "mode": "true_pitch", "f0_ceil": 1250}
@@ -17,9 +12,7 @@ F0_CEIL_RANGE = (1000, 2000)
 
 
 def load_config_high_register():
-    with open(config_file, "r", encoding="utf8") as f:
-        cfg = json.load(f)
-    section = cfg.get("rmvpe_high_register")
+    section = read_preferences().get("rmvpe_high_register")
     settings = {**DEFAULTS, **(section if isinstance(section, dict) else {})}
     # Sanitize hand-edited values so the UI always gets something valid.
     if settings["mode"] not in MODES:
@@ -35,15 +28,13 @@ def load_config_high_register():
 
 
 def save_config_high_register(enabled, mode, f0_ceil):
-    with open(config_file, "r", encoding="utf8") as f:
-        cfg = json.load(f)
-    cfg["rmvpe_high_register"] = {
-        "enabled": bool(enabled),
-        "mode": mode if mode in MODES else DEFAULTS["mode"],
-        "f0_ceil": float(f0_ceil),
-    }
-    with open(config_file, "w", encoding="utf8") as f:
-        json.dump(cfg, f, indent=2)
+    save_preferences(
+        rmvpe_high_register={
+            "enabled": bool(enabled),
+            "mode": mode if mode in MODES else DEFAULTS["mode"],
+            "f0_ceil": float(f0_ceil),
+        }
+    )
 
 
 def rmvpe_high_register_tab():

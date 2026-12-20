@@ -1,14 +1,9 @@
-import os
-import sys
-import json
+from frontend.preferences import read_preferences, save_preferences
 import gradio as gr
 from frontend.i18n.i18n import I18nAuto
 
-now_dir = os.getcwd()
-sys.path.append(now_dir)
 
 i18n = I18nAuto()
-config_file = os.path.join(now_dir, "assets", "config.json")
 
 filter_trigger = None
 
@@ -21,17 +16,11 @@ def get_filter_trigger():
 
 
 def load_config_filter():
-    with open(config_file, "r", encoding="utf8") as f:
-        cfg = json.load(f)
-    return bool(cfg.get("model_index_filter", False))
+    return bool(read_preferences().get("model_index_filter", False))
 
 
 def save_config_filter(val: bool):
-    with open(config_file, "r", encoding="utf8") as f:
-        cfg = json.load(f)
-    cfg["model_index_filter"] = bool(val)
-    with open(config_file, "w", encoding="utf8") as f:
-        json.dump(cfg, f, indent=2)
+    save_preferences(model_index_filter=bool(val))
 
 
 def filter_tab():

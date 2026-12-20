@@ -1,7 +1,9 @@
 import os, sys
 import json
 from pathlib import Path
-from locale import getdefaultlocale
+from locale import getlocale
+
+from frontend.preferences import read_preferences
 
 now_dir = os.getcwd()
 sys.path.append(now_dir)
@@ -11,17 +13,14 @@ class I18nAuto:
     LANGUAGE_PATH = os.path.join(now_dir, "frontend", "i18n", "languages")
 
     def __init__(self, language=None):
-        with open(
-            os.path.join(now_dir, "assets", "config.json"), "r", encoding="utf8"
-        ) as file:
-            config = json.load(file)
-            override = config["lang"]["override"]
-            lang_prefix = config["lang"]["selected_lang"]
+        lang = read_preferences()["lang"]
+        override = lang["override"]
+        lang_prefix = lang["selected_lang"]
 
         self.language = lang_prefix
 
         if override == False:
-            language = language or getdefaultlocale()[0]
+            language = language or getlocale()[0]
             lang_prefix = language[:2] if language is not None else "en"
             available_languages = self._get_available_languages()
             matching_languages = [

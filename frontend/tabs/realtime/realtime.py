@@ -10,7 +10,7 @@ import gradio as gr
 import os
 import sys
 import time
-import json
+from frontend.preferences import read_preferences, save_preferences
 
 now_dir = os.getcwd()
 sys.path.append(now_dir)
@@ -35,8 +35,6 @@ interactive_false = gr.update(interactive=False, visible=False)
 interactive_visible = gr.update(interactive=False, visible=True)
 audio_manager = None
 
-CONFIG_PATH = os.path.join(now_dir, "assets", "config.json")
-
 
 def save_realtime_settings(
     input_device=None,
@@ -50,43 +48,18 @@ def save_realtime_settings(
 ):
     """Save realtime settings to config.json"""
     try:
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                config = json.load(f)
-        else:
-            config = {}
-
-        if "realtime" not in config:
-            config["realtime"] = {}
-
-        # Only save non-None values, preserve existing values for None inputs
-        if input_device is not None:
-            config["realtime"][
-                "client_input_device" if client_mode else "input_device"
-            ] = input_device or ""
-        if output_device is not None:
-            config["realtime"][
-                "client_output_device" if client_mode else "output_device"
-            ] = output_device or ""
-        if monitor_device is not None:
-            config["realtime"][
-                "client_monitor_device" if client_mode else "monitor_device"
-            ] = monitor_device or ""
-        if model_file is not None:
-            config["realtime"]["model_file"] = model_file or ""
-        if index_file is not None:
-            config["realtime"]["index_file"] = index_file or ""
-        if asio_enabled is not None:
-            config["realtime"]["asio_enabled"] = asio_enabled
-        if audio_sample_rate is not None:
-            config["realtime"]["audio_sample_rate"] = audio_sample_rate
-
-        for key, val in kwargs.items():
-            if val is not None:
-                config["realtime"][key] = val
-
-        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
-            json.dump(config, f, indent=2, ensure_ascii=False)
+        prefix = "client_" if client_mode else ""
+        updates = {
+            prefix + "input_device": input_device,
+            prefix + "output_device": output_device,
+            prefix + "monitor_device": monitor_device,
+            "model_file": model_file,
+            "index_file": index_file,
+            "asio_enabled": asio_enabled,
+            "audio_sample_rate": audio_sample_rate,
+            **kwargs,
+        }
+        save_preferences(realtime={k: v for k, v in updates.items() if v is not None})
     except Exception as e:
         print(f"Error saving realtime settings: {e}")
 
@@ -120,14 +93,8 @@ def load_realtime_settings():
         "terms_accepted": False,
     }
     try:
-        if os.path.exists(CONFIG_PATH):
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                config = json.load(f)
-                realtime_config = config.get("realtime", {})
-                for k in defaults.keys():
-                    if k in realtime_config:
-                        defaults[k] = realtime_config[k]
-                return defaults
+        saved = read_preferences().get("realtime", {})
+        defaults.update({k: saved[k] for k in defaults if k in saved})
     except Exception as e:
         print(f"Error loading realtime settings: {e}")
 
