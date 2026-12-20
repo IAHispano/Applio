@@ -191,6 +191,17 @@ impl Dataset {
     pub fn len(&self) -> usize {
         self.rows.len()
     }
+    /// Identify the sorted rows and duration buckets used to shuffle batches.
+    pub fn layout(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        for row in &self.rows {
+            hash.update(row.wav.file_name().unwrap_or_default().as_encoded_bytes());
+            hash.update(row.sid.to_le_bytes());
+            hash.update(row.bytes.to_le_bytes());
+        }
+        format!("{:x}", hash.finalize())
+    }
     pub fn batches(&self, batch: usize, world: usize, seed: u64) -> Vec<Vec<usize>> {
         let mut rng = StdRng::seed_from_u64(seed);
         let mut indices: Vec<_> = (0..self.len()).collect();

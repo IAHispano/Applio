@@ -11,10 +11,73 @@ from unittest.mock import patch
 import torch
 
 from frontend import applio_engine as engine
-from frontend.callbacks import run_model_information_script
+from frontend.callbacks import run_model_information_script, run_train_script
 
 
 class BridgeTest(unittest.TestCase):
+    def test_training_stop_closes_only_its_pipe_and_suppresses_shutdown(self):
+        control = engine.TrainingControl()
+        child = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                """import sys
+assert sys.stdin.read() == ""
+print('{"message":"Training stopped at step 2.", "result":{"stopped":true}}')
+""",
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(child.wait, timeout=5)
+        self.addCleanup(child.kill)
+        forward = engine._stderr
+
+        def stop(process):
+            engine.stop_train("other")
+            self.assertFalse(process.stdin.closed)
+            engine.stop_train("voice")
+            control.stop()  # a second click during checkpointing is harmless
+            self.assertTrue(process.stdin.closed)
+            return forward(process)
+
+        with (
+            patch.object(engine, "_spawn", return_value=child) as spawn,
+            patch.object(engine, "_stderr", side_effect=stop),
+            patch("frontend.callbacks.release_idle"),
+            patch("frontend.callbacks.shutdown_after_training") as shutdown,
+        ):
+            message = run_train_script(
+                "voice",
+                10,
+                True,
+                False,
+                50,
+                40000,
+                2,
+                0,
+                False,
+                False,
+                shutdown_check=True,
+                _training=control,
+            )
+            self.assertIn("--stop-on-stdin", spawn.call_args.args)
+            self.assertEqual(message, "Training stopped at step 2.")
+            shutdown.assert_not_called()
+            self.assertNotIn("voice", engine._jobs)
+
+    def test_stop_before_start_never_spawns_or_cleans_up(self):
+        control = engine.TrainingControl()
+        control.stop()
+        with patch.object(engine, "_spawn") as spawn:
+            report = engine.call(
+                "train", model_name="voice", cleanup=True, _training=control
+            )
+            spawn.assert_not_called()
+            self.assertTrue(report["result"]["stopped"])
+
     def test_metadata_refresh_and_independent_workers(self):
         with (
             tempfile.TemporaryDirectory() as tmp,

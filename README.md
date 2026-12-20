@@ -35,6 +35,10 @@ For live audio, open **Realtime** and choose your microphone and output device. 
 
 To train a voice, open **Training**, name the model, and select your recordings. Run **Preprocess Dataset**, **Extract Features**, and **Start Training** in order. Select **Generate Index** to create a retrieval index. Applio saves checkpoints and exported voices under `logs/<voice>/`.
 
+**Stop and resume training.** Select **Stop Training** or press **Ctrl+C** in the CLI. Wait for the save confirmation before closing Applio. After the current batch finishes, Applio saves both training checkpoints and optimizer state, even between scheduled saves. Stopping before the first update leaves existing checkpoints unchanged.
+
+To resume at the next batch, use the same model, dataset, batch size, device count and seed. Leave **Fresh Training** off and select **Start Training** again. In the CLI, repeat the training command without `--cleanup`. Older Python versions can load the weights but restart the interrupted epoch.
+
 ## Install from source
 
 Clone the repository and run the commands below from the `Applio` directory.

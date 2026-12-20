@@ -152,9 +152,9 @@ fn models(dir: &Path) -> Result<()> {
     )
 }
 
-fn run(root: &Path, args: &[&str]) -> Result<Value> {
-    let out = Command::new(env!("CARGO_BIN_EXE_applio"))
-        .current_dir(root)
+fn command(root: &Path, args: &[&str]) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_applio"));
+    cmd.current_dir(root)
         .env("APPLIO_ROOT", root)
         .env("APPLIO_MODELS_DIR", root.join("models"))
         .env("APPLIO_LOGS_DIR", root.join("logs"))
@@ -164,8 +164,12 @@ fn run(root: &Path, args: &[&str]) -> Result<Value> {
         .env("OMP_NUM_THREADS", "2")
         .env("MKL_NUM_THREADS", "2")
         .args(["--device", "cpu", "--json", "--seed", "14"])
-        .args(args)
-        .output()?;
+        .args(args);
+    cmd
+}
+
+fn run(root: &Path, args: &[&str]) -> Result<Value> {
+    let out = command(root, args).output()?;
     ensure!(
         out.status.success(),
         "{args:?} failed: {}",
@@ -184,19 +188,14 @@ fn run(root: &Path, args: &[&str]) -> Result<Value> {
     Ok(result["result"].take())
 }
 
-#[test]
-#[ignore = "runs two full discriminator updates, writes temporary checkpoints and loads ONNX Runtime"]
-fn scratch_training_resume_and_conversion() -> Result<()> {
-    tch::set_num_threads(2);
-    let tmp = tempfile::tempdir()?;
-    let root = tmp.path().join("test 音");
+fn prepare(root: &Path) -> Result<()> {
     let exp = root.join("logs/smoke");
     fs::create_dir_all(root.join("audio/1"))?;
     models(&root.join("models"))?;
     let tone: Vec<_> = (0..12800).map(|i| (i as f32 * 0.079).sin() * 0.1).collect();
     write_wav(&root.join("audio/1/test.wav"), &tone, 16000, true)?;
     let prep = run(
-        &root,
+        root,
         &[
             "preprocess",
             "--model-name",
@@ -212,7 +211,7 @@ fn scratch_training_resume_and_conversion() -> Result<()> {
     assert_eq!(prep["segments"], 1);
     settings::write_json(&exp.join("config.json"), &model_config())?;
     let features = run(
-        &root,
+        root,
         &[
             "extract",
             "--model-name",
@@ -226,6 +225,98 @@ fn scratch_training_resume_and_conversion() -> Result<()> {
         ],
     )?;
     assert_eq!(features["speakers_id"], 2);
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs real CPU training and writes temporary discriminator checkpoints"]
+fn stop_between_saves_and_resume_next_batch() -> Result<()> {
+    use std::{
+        io::{BufRead, BufReader},
+        process::Stdio,
+    };
+    tch::set_num_threads(2);
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    prepare(root)?;
+    let exp = root.join("logs/smoke");
+    let list = exp.join("filelist.txt");
+    let row = fs::read_to_string(&list)?;
+    fs::write(&list, format!("{}\n", row.trim()).repeat(4))?;
+    let args = [
+        "train",
+        "--model-name",
+        "smoke",
+        "--sample-rate",
+        "40000",
+        "--save-every-epoch",
+        "50",
+        "--save-only-latest",
+        "--no-save-every-weights",
+        "--no-pretrained",
+        "--batch-size",
+        "1",
+        "--total-epoch",
+        "1",
+    ];
+    let mut child = command(root, &args)
+        .arg("--stop-on-stdin")
+        .env("APPLIO_PROGRESS", "never")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut log = String::new();
+    for line in BufReader::new(child.stderr.take().unwrap()).lines() {
+        let line = line?;
+        if line.contains("1/4") {
+            // The same EOF as Gradio. An in-flight second update can finish.
+            drop(child.stdin.take());
+        }
+        log.push_str(&line);
+        log.push('\n');
+    }
+    let out = child.wait_with_output()?;
+    ensure!(out.status.success(), "{log}");
+    let result: Value = serde_json::from_slice(&out.stdout)?;
+    let result = &result["result"];
+    assert_eq!(result["stopped"], true);
+    assert_eq!(result["epoch"], 0);
+    assert!(result["index"].is_null() && result["path"].is_null());
+    let step = result["step"].as_u64().unwrap();
+    assert!((1..4).contains(&step), "{log}");
+    for name in ["G_2333333.pth", "D_2333333.pth"] {
+        let meta = checkpoint::metadata(exp.join(name))?;
+        assert_eq!(meta["iteration"], 0);
+        assert_eq!(meta["step"], step);
+        assert_eq!(meta["applio_partial"]["done"], step);
+    }
+    let resumed = command(root, &args).arg("--no-index").output()?;
+    let log = String::from_utf8_lossy(&resumed.stderr);
+    ensure!(resumed.status.success(), "{log}");
+    assert!(
+        log.contains(&format!("Resuming epoch 1 at batch {}/4", step + 1)),
+        "{log}"
+    );
+    let result: Value = serde_json::from_slice(&resumed.stdout)?;
+    assert_eq!(result["result"]["stopped"], false);
+    for name in ["G_2333333.pth", "D_2333333.pth"] {
+        let meta = checkpoint::metadata(exp.join(name))?;
+        assert_eq!(meta["iteration"], 1);
+        assert_eq!(meta["step"], 4);
+        assert!(meta.get("applio_partial").is_none());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs two full discriminator updates, writes temporary checkpoints and loads ONNX Runtime"]
+fn scratch_training_resume_and_conversion() -> Result<()> {
+    tch::set_num_threads(2);
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path().join("test 音");
+    prepare(&root)?;
+    let exp = root.join("logs/smoke");
     for epoch in [1, 2] {
         let mut args = vec![
             "train",

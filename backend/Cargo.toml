@@ -38,7 +38,7 @@ base64 = "0.22"
 webrtc-vad = "0.4"
 cpal = {version = "0.16", optional = true}
 rtrb = {version = "0.3",optional=true}
-ctrlc = "3.4"
+ctrlc = { version = "3.4", features = ["termination"] }
 plotters = {version="0.3",default-features=false,features=["bitmap_backend","bitmap_encoder","line_series","area_series","ttf"]}
 url = "2"
 msedge-tts = "0.4.1"

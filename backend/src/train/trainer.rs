@@ -12,9 +12,13 @@ use crate::{
     model::Vocoder,
 };
 use clap::Args;
-use std::time::Instant;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Instant,
+};
 
 #[derive(Debug, Args)]
+#[group(id = "TrainingOptions")]
 pub struct Train {
     #[arg(long)]
     pub model_name: String,
@@ -178,16 +182,50 @@ impl Trainer {
             return Ok((loss, norm));
         }
     }
-    fn epoch(&mut self, epoch: u32, batch: usize, lr: f64, events: &mut Events) -> Result<Loss> {
+    fn epoch(
+        &mut self,
+        epoch: u32,
+        batch: usize,
+        lr: f64,
+        events: &mut Events,
+        stop: &AtomicBool,
+    ) -> Result<Loss> {
         let batches = self.dataset.batches(
             batch,
             self.workers.len(),
             (self.hyper.train.seed as u64).wrapping_add(epoch as u64),
         );
-        let mut avg = Loss::default();
-        let progress = crate::progress::Progress::new(format!("epoch={epoch}"), batches.len());
+        let (offset, mut avg) = if let Some(p) = self.state.partial.take() {
+            ensure!(
+                p.seed == self.hyper.train.seed
+                    && p.devices == self.workers.len()
+                    && p.batch_size == batch,
+                "resume epoch {epoch} with batch size {}, {} device(s) and seed {}",
+                p.batch_size,
+                p.devices,
+                p.seed
+            );
+            ensure!(
+                p.layout == self.dataset.layout(),
+                "restore the original dataset to resume epoch {epoch}"
+            );
+            ensure!(
+                p.done > 0 && p.done < batches.len() && p.done as u64 <= self.state.step,
+                "invalid checkpoint batch offset"
+            );
+            eprintln!(
+                "Resuming epoch {epoch} at batch {}/{}",
+                p.done + 1,
+                batches.len()
+            );
+            (p.done, p.loss)
+        } else {
+            (0, Loss::default())
+        };
+        let progress = crate::progress::Progress::new(format!("epoch={epoch}"), batches.len())
+            .with_offset(offset as u64);
         let mut reductions = 0;
-        for (i, ids) in batches.iter().enumerate() {
+        for (i, ids) in batches.iter().enumerate().skip(offset) {
             let before = self.state.scaler.scale;
             let (d, dnorm) = self.update(Phase::Discriminator, ids, lr)?;
             let (mut loss, gnorm) = self.update(Phase::Generator, ids, lr)?;
@@ -208,6 +246,18 @@ impl Trainer {
                     loss.discriminator
                 ),
             );
+            // Stop only between complete D/G pairs, never between optimizers.
+            if !end && stop.load(Ordering::Relaxed) {
+                self.state.partial = Some(persist::PartialEpoch {
+                    done: i + 1,
+                    batch_size: batch,
+                    devices: self.workers.len(),
+                    seed: self.hyper.train.seed,
+                    layout: self.dataset.layout(),
+                    loss: avg,
+                });
+                return Ok(avg);
+            }
             if end
                 || (self.state.step as usize).is_multiple_of(self.hyper.train.log_interval.max(1))
             {
@@ -227,6 +277,10 @@ impl Trainer {
 
 impl Train {
     pub fn run(&self, device: &str, seed: Option<i64>) -> Result<Value> {
+        self.run_until(device, seed, &AtomicBool::new(false))
+    }
+
+    pub fn run_until(&self, device: &str, seed: Option<i64>, stop: &AtomicBool) -> Result<Value> {
         let dir = settings::experiment(&self.model_name)?;
         let _lock = lock(&dir)?;
         let devices = devices(self.gpu.as_deref(), device)?;
@@ -276,17 +330,30 @@ impl Train {
             dataset,
             hyper: h,
         };
+        if stop.load(Ordering::Relaxed) {
+            return Ok(
+                json!({"stopped":true, "epoch":trainer.state.epoch, "step":trainer.state.step}),
+            );
+        }
         if self.cleanup {
             persist::cleanup(&dir, &[], true)?;
         }
         let mut events = Events::new(&dir)?;
         let mut output = None;
         let mut loss = Loss::default();
+        let mut saved_step = trainer.state.step;
+        let mut lr = 0.;
         for epoch in start..=self.total_epoch {
+            if epoch != start && stop.load(Ordering::Relaxed) {
+                break;
+            }
             let now = Instant::now();
             let schedule = &trainer.hyper.train;
-            let lr = schedule.learning_rate * schedule.lr_decay.powi(epoch as i32 - 1);
-            loss = trainer.epoch(epoch, batch, lr, &mut events)?;
+            lr = schedule.learning_rate * schedule.lr_decay.powi(epoch as i32 - 1);
+            loss = trainer.epoch(epoch, batch, lr, &mut events, stop)?;
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
             if epoch.is_multiple_of(self.save_every_epoch) || epoch == self.total_epoch {
                 let worker = &trainer.workers[0];
                 output = trainer.state.save(&dir, self, worker, lr, &info)?;
@@ -294,6 +361,10 @@ impl Train {
                     "Saved checkpoint at epoch {epoch}, step {}",
                     trainer.state.step
                 );
+                saved_step = trainer.state.step;
+                if stop.load(Ordering::Relaxed) {
+                    break;
+                }
                 if let Err(e) = events.preview(
                     trainer.state.step,
                     &worker.generator,
@@ -314,8 +385,16 @@ impl Train {
             );
         }
         let steps = trainer.state.step;
+        let epoch = trainer.state.epoch;
+        if stop.load(Ordering::Relaxed) && saved_step != steps {
+            eprintln!("Stopping training. Saving checkpoint at step {steps}...");
+            output = trainer
+                .state
+                .save(&dir, self, &trainer.workers[0], lr, &info)
+                .context("could not save the requested stop checkpoint")?;
+        }
         drop(trainer);
-        let index = if self.no_index {
+        let index = if self.no_index || stop.load(Ordering::Relaxed) {
             None
         } else {
             Some(
@@ -323,8 +402,13 @@ impl Train {
                     .context("training completed but index generation failed")?,
             )
         };
+        if stop.load(Ordering::Relaxed) {
+            return Ok(
+                json!({"stopped":true,"checkpoint_dir":dir,"path":output,"epoch":epoch,"step":steps,"index":index}),
+            );
+        }
         Ok(
-            json!({"path":output,"index":index,"epoch":self.total_epoch,"first_epoch":start,"step":steps,"generator_loss":loss.total(),"discriminator_loss":loss.discriminator}),
+            json!({"stopped":false,"path":output,"index":index,"epoch":self.total_epoch,"first_epoch":start,"step":steps,"generator_loss":loss.total(),"discriminator_loss":loss.discriminator}),
         )
     }
 }

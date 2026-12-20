@@ -60,12 +60,16 @@ impl Progress {
     }
 
     pub fn download(total: u64, offset: u64) -> Self {
-        let mut bar = Self::new("Downloading", 0);
+        let mut bar = Self::new("Downloading", 0).with_offset(offset);
         bar.bytes = true;
         bar.total = total;
-        bar.initial = offset;
-        bar.state.get_mut().unwrap().done = offset;
         bar
+    }
+
+    pub fn with_offset(mut self, offset: u64) -> Self {
+        self.initial = offset;
+        self.state.get_mut().unwrap().done = offset;
+        self
     }
 
     pub fn inc(&self) {

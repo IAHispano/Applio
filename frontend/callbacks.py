@@ -212,6 +212,8 @@ def run_train_script(
     vocoder: str = "HiFi-GAN",
     checkpointing: bool = False,
     shutdown_check: bool = False,
+    *,
+    _training=None,
 ):
     params = locals().copy()
     params.pop("shutdown_check")
@@ -219,8 +221,13 @@ def run_train_script(
         for key in ("g_pretrained_path", "d_pretrained_path", "custom_pretrained"):
             params.pop(key)
     release_idle()
-    message = call("train", **params)["message"]
-    if shutdown_check:
+    response = call("train", **params)
+    message = response["message"]
+    if (
+        shutdown_check
+        and not response["result"].get("stopped")
+        and not (_training and _training.stopped)
+    ):
         os_name, shutdown_time = shutdown_after_training()
         append_data_shutdown_log(
             model_name,

@@ -24,7 +24,7 @@ from frontend.callbacks import (
 )
 from frontend.applio_engine import get_gpu_info, get_number_of_gpus, max_vram_gpu
 from frontend.applio_engine import format_title, get_logs_dir
-from frontend.tabs.settings.sections.restart import stop_train
+from frontend.applio_engine import TrainingControl
 
 i18n = I18nAuto()
 now_dir = os.getcwd()
@@ -280,6 +280,7 @@ def _run_training_step(queue_state, stage, operation, args):
                 "Preprocessing failed",
                 "Feature extraction failed",
                 "Training failed",
+                "Training stopped",
                 "Index generation failed",
             )
         ):
@@ -765,27 +766,51 @@ def train_tab():
                 interactive=True,
             )
 
+        active_training = gr.State(None)
+
+        def stop_active(control):
+            if control is not None:
+                control.stop()
+                gr.Info("Stop requested. Waiting for training to finish saving.")
+
         def enforce_terms(state, terms_accepted, *args):
-            reset_buttons = (gr.update(visible=True), gr.update(visible=False))
+            reset_buttons = (
+                gr.update(visible=True),
+                gr.update(visible=False),
+                None,
+                gr.skip(),
+            )
             if not terms_accepted:
                 message = i18n("You must agree to the Terms of Use to proceed.")
                 gr.Info(message)
                 yield message, *reset_buttons
                 return
 
+            control = TrainingControl()
+
             def train(*params):
                 gr.Info(i18n("Training started..."))
-                return run_train_script(*params)
+                return run_train_script(*params, _training=control)
 
             # This runs only when the queued training request actually starts.
             # A single callback also snapshots all settings at the original click.
-            yield gr.skip(), gr.update(visible=False), gr.update(visible=True)
+            yield (
+                gr.skip(),
+                gr.update(visible=False),
+                gr.update(visible=True),
+                control,
+                gr.skip(),
+            )
             try:
                 result = _run_training_step(state, 3, train, args)
             except Exception:
                 yield gr.skip(), *reset_buttons
                 raise
-            yield result, *reset_buttons
+            if control.stopped:
+                # A second click on Start should resume, even after a fresh run.
+                yield result, *reset_buttons[:-1], False
+            else:
+                yield result, *reset_buttons
 
         terms_checkbox = gr.Checkbox(
             label=i18n("I agree to the terms of use"),
@@ -808,8 +833,8 @@ def train_tab():
 
             stop_train_button = gr.Button(i18n("Stop Training"), visible=False)
             stop_train_button.click(
-                fn=stop_train,
-                inputs=[model_name],
+                fn=stop_active,
+                inputs=[active_training],
                 outputs=[],
                 queue=False,
             )
@@ -1024,7 +1049,13 @@ def train_tab():
                     checkpointing,
                     shutdown_check,
                 ],
-                outputs=[train_output_info, train_button, stop_train_button],
+                outputs=[
+                    train_output_info,
+                    train_button,
+                    stop_train_button,
+                    active_training,
+                    cleanup,
+                ],
                 **queue_options,
             )
 

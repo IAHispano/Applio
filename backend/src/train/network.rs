@@ -35,7 +35,7 @@ struct Generated {
     kl: Tensor,
 }
 
-#[derive(Default, Debug, Clone, Copy)]
+#[derive(Default, Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct Loss {
     pub discriminator: f64,
     pub adv: f64,

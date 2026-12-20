@@ -157,7 +157,13 @@ enum Command {
         include_mutes: u32,
     },
     /// Train a voice model, resume from a checkpoint, and build an index.
-    Train(train::Train),
+    Train {
+        #[command(flatten)]
+        opts: train::Train,
+        /// The parent owns a private pipe. Closing it requests a safe stop.
+        #[arg(long, hide = true)]
+        stop_on_stdin: bool,
+    },
     /// Build a FAISS-compatible retrieval index.
     Index {
         #[arg(long)]
@@ -437,8 +443,40 @@ fn execute(cmd: Command, device: &str, seed: Option<i64>) -> Result<(String, Val
             let out = train::filelist(&model_path, sample_rate, include_mutes)?;
             Ok((format!("Prepared {} entries", out["rows"]), out))
         }
-        Command::Train(opts) => {
-            let result = opts.run(device, seed)?;
+        Command::Train {
+            opts,
+            stop_on_stdin,
+        } => {
+            use std::sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            };
+            let stop = Arc::new(AtomicBool::new(false));
+            let signal = Arc::clone(&stop);
+            ctrlc::set_handler(move || signal.store(true, Ordering::Relaxed))?;
+            if stop_on_stdin {
+                let pipe = Arc::clone(&stop);
+                std::thread::Builder::new()
+                    .name("training-stop".into())
+                    .spawn(move || {
+                        use std::io::Read;
+                        let _ = std::io::stdin().read(&mut [0u8]);
+                        pipe.store(true, Ordering::Relaxed);
+                    })?;
+            }
+            let result = opts.run_until(device, seed, &stop)?;
+            if result["stopped"] == true {
+                let message = if let Some(dir) = result["checkpoint_dir"].as_str() {
+                    format!(
+                        "Training stopped at step {}. Saved G/D checkpoints in {dir}. Resume with Fresh Training disabled.",
+                        result["step"]
+                    )
+                } else {
+                    "Training stopped before the first update. Existing checkpoints are unchanged."
+                        .into()
+                };
+                return Ok((message, result));
+            }
             Ok((
                 format!(
                     "Trained {} through epoch {} ({} steps). Saved {}",

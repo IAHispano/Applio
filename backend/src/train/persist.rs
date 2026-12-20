@@ -1,6 +1,6 @@
 use super::{
     data::Hyper,
-    network::Worker,
+    network::{Loss, Worker},
     optim::{Adam, Precision, Scaler},
     trainer::Train,
     *,
@@ -13,7 +13,20 @@ use crate::{
 use sha2::{Digest, Sha256};
 use tch::{Kind, Tensor};
 
+/// Only present for a stop between batches. Keep iteration equal to the
+/// last fully completed epoch for older checkpoint readers.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct PartialEpoch {
+    pub done: usize,
+    pub batch_size: usize,
+    pub devices: usize,
+    pub seed: i64,
+    pub layout: String,
+    pub loss: Loss,
+}
+
 pub struct State {
+    pub partial: Option<PartialEpoch>,
     pub epoch: u32,
     pub step: u64,
     pub g: Adam,
@@ -28,7 +41,7 @@ fn suffix(name: &str, prefix: &str) -> Option<u64> {
 }
 fn latest(dir: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
     let mut latest = None;
-    let mut best = (0, 0);
+    let mut best = (0, false, 0);
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -43,6 +56,9 @@ fn latest(dir: &Path) -> Result<Option<(PathBuf, PathBuf)>> {
         let meta = checkpoint::metadata(&gen_path)?;
         let key = (
             meta["iteration"].as_u64().unwrap_or(0),
+            // A partial next epoch supersedes the completed one even if
+            // the older Python pair uses a large fixed filename suffix.
+            meta["applio_partial"].is_object(),
             meta["step"].as_u64().unwrap_or(id),
         );
         if key > best {
@@ -123,6 +139,7 @@ pub fn start(
     precision: Precision,
 ) -> Result<(Worker, State)> {
     let (mut epoch, mut step) = (0, 0);
+    let mut partial = None;
     let mut gm = Weights::new();
     let mut dm = Weights::new();
     let mut scaler = Scaler::new(precision);
@@ -147,7 +164,9 @@ pub fn start(
         } = checkpoint::resume(&pd, Device::Cpu)?;
         dm = optimizer;
         ensure!(
-            meta["iteration"] == disc_meta["iteration"] && meta["step"] == disc_meta["step"],
+            meta["iteration"] == disc_meta["iteration"]
+                && meta["step"] == disc_meta["step"]
+                && meta["applio_partial"] == disc_meta["applio_partial"],
             "generator and discriminator checkpoints are from different steps"
         );
         ensure!(
@@ -173,6 +192,8 @@ pub fn start(
             .context("missing checkpoint epoch")?
             .try_into()?;
         step = meta["step"].as_u64().unwrap_or(0);
+        partial = serde_json::from_value(meta["applio_partial"].clone())
+            .context("invalid partial epoch checkpoint")?;
         if precision == Precision::Fp16 && meta["scaler"]["scale"].is_number() {
             scaler = Scaler {
                 scale: meta["scaler"]["scale"].as_f64().context("missing scale")?,
@@ -211,6 +232,7 @@ pub fn start(
     Ok((
         worker,
         State {
+            partial,
             epoch,
             step,
             g,
@@ -274,7 +296,10 @@ impl State {
         } else {
             json!({})
         };
-        let meta = json!({"iteration":self.epoch,"step":self.step,"learning_rate":lr,"applio_scaler":self.scaler,"scaler":scaler,"vocoder":g.config.vocoder,"sr":g.config.sr});
+        let mut meta = json!({"iteration":self.epoch,"step":self.step,"learning_rate":lr,"applio_scaler":self.scaler,"scaler":scaler,"vocoder":g.config.vocoder,"sr":g.config.sr});
+        if let Some(partial) = &self.partial {
+            meta["applio_partial"] = serde_json::to_value(partial)?;
+        }
         let id = if opts.save_only_latest {
             2333333
         } else {

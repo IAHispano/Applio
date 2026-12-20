@@ -166,7 +166,21 @@ _DEFAULT_ON = {
 }
 
 
-def call(command, **params):
+class TrainingControl:
+    """One stop request per run, including during Gradio startup."""
+
+    def __init__(self):
+        self.stopped = False
+        self.stdin = None
+
+    def stop(self):
+        with _jobs_lock:
+            self.stopped = True
+            if self.stdin is not None:
+                self.stdin.close()
+
+
+def call(command, *, _training=None, **params):
     """Run one CLI job. No shell is involved, including for user-supplied paths."""
     args = [command, "--json"]
     for key, value in params.items():
@@ -180,37 +194,58 @@ def call(command, **params):
             if isinstance(value, float) and value.is_integer():
                 value = int(value)
             args.append(f"--{name}={value}")
-    job = (command, params.get("model_name"))
-    with _jobs_lock:
-        if command == "train" and job in _jobs:
-            raise EngineError("A training job is already active for this model")
+    job = params.get("model_name")
+    training = command == "train"
+    if training:
+        control = _training or TrainingControl()
+        with _jobs_lock:
+            if job in _jobs:
+                raise EngineError("A training job is already active for this model")
+            if control.stopped:
+                return {
+                    "message": "Training stopped before launch.",
+                    "result": {"stopped": True},
+                }
+            process = _spawn(*args, "--stop-on-stdin")
+            control.stdin = process.stdin
+            _jobs[job] = control
+    else:
         process = _spawn(*args)
-        if command == "train":
-            _jobs[job] = process
     try:
         tail, forwarder = _stderr(process)
-        with process.stdin, process.stdout:
-            process.stdin.close()
+        # Stop may already have closed the pipe before the reader starts.
+        with process.stdout:
+            if not training:
+                process.stdin.close()
             result = process.stdout.read()
         process.wait()
         forwarder.join()
         if process.returncode:
             raise _failed(process, tail)
-        return json.loads(result)
+        response = json.loads(result)
+        if training and response["result"].get("stopped"):
+            control.stopped = True
+        return response
     finally:
         if process.poll() is None:
-            process.kill()
+            if training:
+                control.stop()
+            else:
+                process.kill()
             process.wait()
-        with _jobs_lock:
-            if _jobs.get(job) is process:
+        if training:
+            with _jobs_lock:
+                process.stdin.close()
+                control.stdin = None
                 del _jobs[job]
 
 
 def stop_train(model_name):
-    # Only terminate this UI's own job. Dataset files never supply process IDs.
+    # Only signal this client's own training run, never a PID from disk.
     with _jobs_lock:
-        if process := _jobs.get(("train", model_name)):
-            process.terminate()
+        control = _jobs.get(model_name)
+    if control:
+        control.stop()
 
 
 class Worker:
