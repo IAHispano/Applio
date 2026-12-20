@@ -200,21 +200,26 @@
             fail(msg.message);
             break;
           case "ready":
-            clearTimeout(timeout);
-            session.input.port.postMessage({ block_frame: msg.block_frame });
-            session.ready = true;
-            status("Realtime started");
-            resolve();
-            break;
           case "config_applied":
+            session.chunkMs = Math.round((1000 * msg.block_frame) / SAMPLE_RATE);
             session.input.port.postMessage({ block_frame: msg.block_frame });
+            if (msg.type === "ready") {
+              clearTimeout(timeout);
+              session.ready = true;
+              status("Realtime started");
+              resolve();
+            }
             break;
           case "config_error":
             status(msg.message, true);
             break;
           case "latency":
+            // Keep the display refresh independent of the audio block rate.
+            if (performance.now() - session.lastUpdate < 100) break;
+            session.lastUpdate = performance.now();
             status(
-              "Latency: " +
+              session.chunkMs +
+                " ms chunks | Processing: " +
                 msg.value.toFixed(2) +
                 " ms | Volume: " +
                 msg.volume.toFixed(2) +
@@ -273,6 +278,7 @@
     const session = {
       routes: [],
       responseMs: 0,
+      lastUpdate: 0,
       ready: false,
       recording: false,
     };
@@ -306,7 +312,7 @@
       }
       session.ctx = new AudioContext({
         sampleRate: SAMPLE_RATE,
-        latencyHint: exclusive_mode ? "interactive" : "playback",
+        latencyHint: exclusive_mode || chunk_size === 0 ? "interactive" : "playback",
       });
       const url = URL.createObjectURL(
         new Blob([worklet], { type: "application/javascript" }),

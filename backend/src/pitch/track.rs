@@ -26,6 +26,8 @@ struct HighRegister {
 pub struct PitchTracker {
     models: Vec<Predictor>,
     high: Option<HighRegister>,
+    #[cfg(cuda_graphs)]
+    side: Option<crate::runtime::graph::PitchStream>,
 }
 impl PitchTracker {
     pub fn load(method: &str, device: Device, purpose: Purpose) -> Result<Self> {
@@ -87,8 +89,22 @@ impl PitchTracker {
                 }
             }
         }
-        Ok(Self { models, high })
+        Ok(Self {
+            models,
+            high,
+            #[cfg(cuda_graphs)]
+            side: if matches!(purpose, Purpose::Realtime) && method == "rmvpe" {
+                crate::runtime::graph::PitchStream::prepare(device)
+            } else {
+                None
+            },
+        })
     }
+    #[cfg(cuda_graphs)]
+    pub(crate) fn uses_side_stream(&self) -> bool {
+        self.side.is_some()
+    }
+
     pub(crate) fn deterministic(&self) -> bool {
         // CREPE dithers pitch estimates on every call, including hybrid runs.
         !self.models.iter().any(|m| matches!(m, Predictor::Crepe(_)))
@@ -96,6 +112,8 @@ impl PitchTracker {
 
     pub fn extract(&mut self, audio: &[f32]) -> Result<Vec<f32>> {
         ensure!(!audio.is_empty(), "no audio for pitch extraction");
+        #[cfg(cuda_graphs)]
+        let _stream = self.side.as_mut().map(|side| side.enter());
         let mut tracks = Vec::new();
         for model in &mut self.models {
             let values = match model {

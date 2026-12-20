@@ -12,9 +12,22 @@ struct Driver {
     recorder: Option<Recording>,
     ms: f64,
 }
+
+// The Gradio slider uses zero for automatic sizing. Normalize only
+// explicit changes so unrelated live controls keep the chosen size.
+fn chunk_settings(params: &mut Value) {
+    if params["block_frame"] == 0 {
+        params["automatic_block_size"] = json!(true);
+        params.as_object_mut().unwrap().remove("block_frame");
+    } else if params.get("block_frame").is_some() && params.get("automatic_block_size").is_none() {
+        params["automatic_block_size"] = json!(false);
+    }
+}
+
 impl Driver {
     fn new(raw: &Value, device: Device) -> Result<Self> {
         let mut params = ipc::parameters(raw)?;
+        chunk_settings(&mut params);
         let mut stream = Stream::new(
             serde_json::from_value(params.clone())?,
             serde_json::from_value(params.clone())?,
@@ -50,6 +63,7 @@ impl Driver {
                 .unwrap()
                 .extend(single.as_object().unwrap().clone());
         }
+        chunk_settings(&mut changes);
         let options = serde_json::to_value(Options::default())?;
         let config = serde_json::to_value(StreamOptions::default())?;
         for (key, value) in changes.as_object().unwrap() {
@@ -65,13 +79,11 @@ impl Driver {
             );
             next[key] = value.clone();
         }
-        if next["automatic_block_size"] == true
-            && (changes.get("automatic_block_size").is_some()
-                || changes.get("block_frame").is_some())
-        {
-            next["block_frame"] = json!(self.stream.config.automatic_size(self.ms));
+        let mut cfg: StreamOptions = serde_json::from_value(next.clone())?;
+        if cfg.automatic_block_size && changes.get("automatic_block_size").is_some() {
+            cfg.block_frame = cfg.automatic_size(self.ms);
+            next["block_frame"] = json!(cfg.block_frame);
         }
-        let cfg: StreamOptions = serde_json::from_value(next.clone())?;
         ensure!(
             cfg.audio_sample_rate == self.stream.config.audio_sample_rate
                 && (!fixed || cfg.block_frame == self.stream.config.block_frame),
@@ -334,4 +346,25 @@ fn hardware_loop(
     drop(devices);
     driver.finish_recording()?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_selection_only_changes_on_explicit_requests() {
+        let mut auto = json!({"block_frame": 0});
+        chunk_settings(&mut auto);
+        assert_eq!(auto, json!({"automatic_block_size": true}));
+        let mut manual = json!({"block_frame": 4800});
+        chunk_settings(&mut manual);
+        assert_eq!(manual["automatic_block_size"], false);
+        let mut pitch = json!({"pitch": 2});
+        chunk_settings(&mut pitch);
+        assert_eq!(pitch, json!({"pitch": 2}));
+        let mut explicit = json!({"block_frame": 4800, "automatic_block_size": true});
+        chunk_settings(&mut explicit);
+        assert_eq!(explicit["automatic_block_size"], true);
+    }
 }

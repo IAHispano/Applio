@@ -108,7 +108,7 @@ def load_realtime_settings():
         "input_audio_gain": 100,
         "output_audio_gain": 100,
         "monitor_audio_gain": 100,
-        "chunk_size": 250.0,
+        "chunk_size": 0.0,
         "extra_convert_size": 2.5,
         "cross_fade_overlap_size": 0.05,
         "silent_threshold": -60,
@@ -359,7 +359,8 @@ def start_realtime(
         worker = Worker("realtime-worker", "--hardware")
         audio_manager = worker
         yield i18n("Loading model..."), interactive_false, interactive_true
-        worker.request("open", params=callbacks_kwargs, devices=devices)
+        ready = worker.request("open", params=callbacks_kwargs, devices=devices)
+        chunk_ms = 1000 * ready["block_frame"] / audio_sample_rate
         while audio_manager is worker:
             if worker.process.poll() is not None:
                 raise RuntimeError(
@@ -368,7 +369,8 @@ def start_realtime(
             yield (
                 i18n("Latency: {:.2f} ms | Volume: {:.2f} dB").format(
                     worker.latency, worker.volume
-                ),
+                )
+                + f" | {chunk_ms:.0f} ms chunks",
                 interactive_false,
                 interactive_true,
             )
@@ -926,13 +928,13 @@ def realtime_tab():
             with gr.Accordion(i18n("Advanced Settings"), open=False):
                 with gr.Accordion(i18n("Buffer & Latency"), open=True):
                     chunk_size = gr.Slider(
-                        minimum=2.7,
-                        maximum=2730.7,
-                        value=saved_settings.get("chunk_size", 250),
-                        step=1,
+                        minimum=0,
+                        maximum=1000,
+                        value=saved_settings.get("chunk_size", 0),
+                        step=10,
                         label=i18n("Chunk Size (ms)"),
                         info=i18n(
-                            "Audio buffer size in milliseconds. Lower values may reduce latency but increase CPU load."
+                            "Set to 0 for automatic sizing at startup. Smaller chunks reduce delay but increase CPU load. Increase the size if audio breaks up."
                         ),
                         interactive=True,
                     )

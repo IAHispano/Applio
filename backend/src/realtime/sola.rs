@@ -113,7 +113,8 @@ impl Sola {
 
     /// Interpolate each frequency bin's shortest phase arc. Expanding
     /// exp(i*delta*(t-1/2)) about the middle of the fade bounds the argument
-    /// by pi/2. Thirteen inverse FFTs replace a quadratic sinusoid matrix.
+    /// by pi/2. Pack two real Taylor terms per complex inverse FFT.
+    /// The even and odd terms use the real and imaginary channels.
     fn phase_blend(&mut self, x: &mut [f32]) {
         let n = x.len();
         let (a, b) = (&mut self.a[..n], &mut self.b[..n]);
@@ -137,16 +138,31 @@ impl Sola {
         let (phase, powers) = (&mut self.phase, &mut self.powers);
         phase.fill(0.);
         powers.fill(1.);
-        for k in 0..=12 {
-            b.copy_from_slice(a);
+        for k in (0..12).step_by(2) {
+            // Recover each real spectrum by conjugate symmetry. The next
+            // coefficient is i*d/(k+1) times the current one.
+            for (i, &d) in delta.iter().enumerate() {
+                let r = d / (k + 1) as f64;
+                let v = a[i];
+                if i == 0 || 2 * i == n {
+                    b[i] = C::new(v.re, -v.im * r);
+                } else {
+                    b[i] = v * (0.5 * (1. - r));
+                    b[n - i] = v.conj() * (0.5 * (1. + r));
+                }
+                a[i] = v * (-r * d / (k + 2) as f64);
+            }
             self.ifft.process_with_scratch(b, &mut self.scratch);
             for j in 0..n {
-                phase[j] += b[j].re * powers[j];
-                powers[j] *= j as f64 / n as f64 - 0.5;
+                let t = j as f64 / n as f64 - 0.5;
+                phase[j] += (b[j].re + t * b[j].im) * powers[j];
+                powers[j] *= t * t;
             }
-            for (v, &d) in a.iter_mut().zip(delta.iter()) {
-                *v *= C::new(0., d / (k + 1) as f64);
-            }
+        }
+        // The last (twelfth-order) term has no partner.
+        self.ifft.process_with_scratch(a, &mut self.scratch);
+        for i in 0..n {
+            phase[i] += a[i].re * powers[i];
         }
         for i in 0..n {
             let f = self.fade[i];

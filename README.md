@@ -57,6 +57,14 @@ Check `./run-applio.sh cli system-info`. A ROCm runtime reports `"rocm": true`. 
 
 Keep existing voices and indexes together under `logs/<voice>/`. The engine stores shared predictors, embedders and pretrained weights in `models/`. Set `APPLIO_OFFLINE=1` to require local assets. Terminal progress updates in place, while `--json` keeps stdout machine-readable. Set `APPLIO_PROGRESS=never` for plain summaries or `always` for bars in a captured terminal.
 
+### Realtime latency
+
+In Gradio, open **Advanced Settings → Buffer & Latency** and set **Chunk Size (ms)** to **0** for automatic sizing. New configurations use this by default. Existing configurations keep their saved setting. The CLI accepts `--automatic-block-size`.
+
+At startup the engine measures warmed conversions and selects a fixed chunk between 50 and 1000 ms, allowing for crossfade and processing headroom. The status shows the selected size. If audio breaks up, try a larger manual chunk. Device buffers and network delay add to processing time.
+
+Supported Linux NVIDIA source builds enable CUDA graph replay and overlap RMVPE with ContentVec. If graph capture fails, the affected stage falls back to regular inference. Set `APPLIO_DISABLE_CUDA_GRAPHS=1` or `APPLIO_DISABLE_CUDA_STREAMS=1` to disable each optimization independently. CPU, MPS and ROCm skip both.
+
 ### Python client and notebooks
 
 To build the headless platform wheel locally, activate the installed environment, then run the following commands. Install the wheel in a compatible environment with the same PyTorch version and backend.
@@ -89,8 +97,9 @@ The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu1
 | First conversion including worker startup | 0.932 s | 5.112 s |
 | Median subsequent conversion, alternating clips | 120 ms | 944 ms |
 | Median pitch edit, same 2.05 s clip | 45 ms | 825 ms |
-| Realtime, median / p95 per 100 ms block | 21.7 / 23.4 ms | 30.7 / 36.9 ms |
-| Realtime with CUDA graphs, median / p95 per 100 ms block | 16.0 / 16.7 ms | 17.3 / 17.9 ms |
+| Realtime without CUDA graphs, median / p95 per 100 ms block | 19.1 / 20.5 ms | 32.1 / 34.7 ms |
+| Realtime with CUDA graphs, median / p95 per 100 ms block | 14.6 / 14.9 ms | 17.4 / 17.6 ms |
+| Gradio settings with CUDA graphs, median / p95 per 50 ms block | 18.0 / 18.4 ms | 20.6 / 20.8 ms |
 
 **Training.** The previous Rust build (`6ea5235`) took 38.43 s on this workload. The new trainer batches real and generated audio in each discriminator pass and uses LibTorch’s fused AdamW kernel on NVIDIA GPUs. Set `APPLIO_DISABLE_FUSED_ADAMW=1` to use the portable optimizer for comparison.
 
@@ -100,7 +109,9 @@ The table reports one local run on Linux with an RTX 3060 Ti, PyTorch 2.11.0+cu1
 
 **Compared with the previous Rust build.** In a separate comparison against `6ea5235`, both executables used the same voice, index and seed. Across three worker launches per build, median latency fell from 126.5 to 102.0 ms over 30 alternating-file requests and from 90.6 to 44.8 ms over 33 pitch edits. File throughput rose from 27.9× to 33.4× real time. HiFi-GAN and MRF now skip synthesis near the outer edges of discarded padding while retaining the context required for audible samples. Noise and pitch phase still use the full input.
 
-**Realtime.** The table shows block processing with retrieval enabled after warmup. Each test used 187 blocks, 100 ms crossfade and 500 ms history. Timings exclude transport and audio devices. No blocks exceeded 100 ms across the eight runs with retrieval and graphs switched on and off.
+**Realtime.** Timings cover processing after warmup with retrieval enabled. They exclude transport and audio devices. The 100 ms tests used 187 blocks, 100 ms crossfade and 500 ms history. Median time fell by 30% from 20.74 ms with the previous Rust defaults (`83ec46c`) to 14.56 ms with the new defaults. With graphs enabled on both Rust builds, the reduction was 8% from 15.89 ms. No block exceeded 100 ms across the eight runs with retrieval and graphs switched on and off.
+
+**Gradio settings.** With 2.5 seconds of history and a 50 ms crossfade, automatic sizing chose 50 ms. Python used the same block size. Rust met all 748 processing deadlines across the runs with and without retrieval. Mean absolute log-mel error against graph-enabled Python stayed below 0.008 in both runs. These are worker measurements with voice activity detection off.
 
 **Compatibility.** Both engines loaded each other's exported voices. Each trainer resumed the other's generator and discriminator from step 160 and reached step 192 with finite AdamW moments. On these clips, all 15,424 pitch labels and 7,616 ContentVec vectors matched. Continuous pitch differed by at most 0.0011 Hz. Across 12 seeded same-checkpoint comparisons, the waveform RMS difference stayed below 0.000082 on a ±1 scale. This is a short compatibility test. Independently trained weights differ, and a listening test after a full training run is still needed. The Linux ROCm 7.2 build loaded successfully and matched the CPU build byte for byte on a seeded CPU fallback conversion. AMD GPU execution still needs hardware testing.
 
@@ -113,10 +124,11 @@ export APPLIO_PYTHON_SOURCE=/path/to/python-applio
 python assets/tests/reference/benchmark.py /path/to/p225 .work/trial
 python assets/tests/reference/quality.py .work/trial
 python assets/tests/reference/streaming.py .work/trial --graphs
+python assets/tests/reference/streaming.py .work/trial --gradio --graphs
 python assets/tests/reference/resume.py .work/trial
 ```
 
-Omit `--graphs` if `cli system-info` reports `cuda_graphs: false`. Graph replay is opt-in with `APPLIO_ENABLE_CUDA_GRAPHS=1` on supported Linux CUDA source builds.
+Omit `--graphs` if `cli system-info` reports `cuda_graphs: false`. The Gradio comparison uses the Rust defaults and passes the selected chunk size to Python.
 
 ## Terms of Use and Commercial Usage
 

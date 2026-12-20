@@ -117,7 +117,12 @@ impl StreamOptions {
             .then(|| vad::VoiceActivity::new(self.vad_sensitivity, self.vad_frame_ms))
     }
     pub fn automatic_size(&self, ms: f64) -> usize {
-        let steps = (ms * 0.15).ceil().clamp(10., 100.) as usize;
+        // Preserve the full overlap and leave at least 20 ms or 50%
+        // processing headroom. Pitch frames advance in 10 ms increments.
+        let budget = (ms * 1.5)
+            .max(ms + 20.)
+            .max(self.cross_fade_overlap_size * 1000.);
+        let steps = (budget / 10.).ceil().clamp(5., 100.) as usize;
         (steps * self.audio_sample_rate as usize + 50) / 100
     }
 }
@@ -191,7 +196,10 @@ pub struct Stream {
     history: History,
 }
 impl Stream {
-    pub fn new(options: Options, config: StreamOptions, device: Device) -> Result<Self> {
+    pub fn new(options: Options, mut config: StreamOptions, device: Device) -> Result<Self> {
+        if config.automatic_block_size {
+            config.block_frame = config.automatic_size(0.);
+        }
         config.validate()?;
         let converter = Converter::new(options, device, Purpose::Realtime)?;
         let history = History::new(&config, converter.voice.rate());
@@ -257,11 +265,26 @@ impl Stream {
             h.sola.silence(block.len())
         } else {
             h.push(&x);
+            // Submit the encoder first only if RMVPE can run independently.
+            // Pitch returns CPU samples, so its readback joins both paths
+            // before the voice consumes the features on the original stream.
+            #[cfg(cuda_graphs)]
+            let encoded = self
+                .converter
+                .predictor
+                .as_ref()
+                .is_some_and(|p| p.uses_side_stream())
+                .then(|| self.converter.stream_features(&h.wave))
+                .transpose()?;
+            #[cfg(not(cuda_graphs))]
+            let encoded = None;
             h.update_pitch(&mut self.converter, x.len())?;
             let frame_count = h.wave.len() / 160;
             let skip = cfg.skip();
             let track = &h.pitch[h.pitch.len() - frame_count..];
-            let mut y = self.converter.stream_window(&h.wave, track, skip as i64)?;
+            let mut y =
+                self.converter
+                    .stream_window(&h.wave, track, skip as i64, encoded.as_ref())?;
             let rate = self.converter.voice.rate();
             audio::blend_rms(
                 &h.wave[skip * 160..],
@@ -289,7 +312,10 @@ impl Stream {
     }
     pub fn warmup(&mut self) -> Result<f64> {
         let mut ms = 0.;
-        for _ in 0..3 {
+        // Use one final measured shape on slower devices where increasing
+        // the block size also increases synthesis time.
+        const MAX_PASSES: usize = 4;
+        for pass in 0..MAX_PASSES {
             let signal = (0..self.config.block_frame)
                 .map(|i| {
                     (i as f32 * 220. * std::f32::consts::TAU / self.config.audio_sample_rate as f32)
@@ -303,12 +329,26 @@ impl Stream {
                 self.convert(&signal, true)?;
             }
             ms = self.convert(&signal, true)?.latency_ms;
+            if !self.config.automatic_block_size {
+                break;
+            }
+            // Size against the slowest warmed block. Every chosen shape
+            // must be warmed before opening the audio device.
+            for _ in 0..2 {
+                ms = ms.max(self.convert(&signal, true)?.latency_ms);
+            }
             let size = self.config.automatic_size(ms);
-            if !self.config.automatic_block_size || size <= self.config.block_frame {
+            if size <= self.config.block_frame || pass + 1 == MAX_PASSES {
                 break;
             }
             self.config.block_frame = size;
             self.reset();
+        }
+        let budget = 1000. * self.config.block_frame as f64 / self.config.audio_sample_rate as f64;
+        if ms > budget {
+            eprintln!(
+                "Realtime processing took {ms:.0} ms for a {budget:.0} ms chunk. Reduce context or use a faster pitch predictor to avoid dropouts."
+            );
         }
         self.reset();
         Ok(ms)
@@ -361,6 +401,20 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_chunk_preserves_overlap_and_headroom() {
+        let mut cfg = StreamOptions {
+            cross_fade_overlap_size: 0.05,
+            ..Default::default()
+        };
+        assert_eq!(cfg.automatic_size(17.), 2400);
+        assert_eq!(cfg.automatic_size(38.), 2880);
+        assert_eq!(cfg.automatic_size(81.), 6240);
+        assert_eq!(cfg.automatic_size(900.), 48000);
+        cfg.cross_fade_overlap_size = 0.125;
+        assert_eq!(cfg.automatic_size(5.), 6240);
+    }
+
     #[test]
     fn block_geometry() {
         for rate in [8000, 16000, 44100, 48000, 96000, 192000] {

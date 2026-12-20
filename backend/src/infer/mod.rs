@@ -124,7 +124,7 @@ struct Analysis {
 
 enum Window<'a> {
     Segment,
-    Stream,
+    Stream(Option<&'a Tensor>),
     File(Option<&'a Tensor>),
 }
 
@@ -293,8 +293,14 @@ impl Converter {
         x: &[f32],
         track: &[f32],
         skip: i64,
+        encoded: Option<&Tensor>,
     ) -> Result<Vec<f32>> {
-        self.window(x, Some(track), skip, Window::Stream)
+        self.window(x, Some(track), skip, Window::Stream(encoded))
+    }
+    #[cfg(cuda_graphs)]
+    pub(crate) fn stream_features(&mut self, x: &[f32]) -> Result<Tensor> {
+        let _guard = tch::no_grad_guard();
+        self.encode(x, true)
     }
     fn encode(&mut self, x: &[f32], streaming: bool) -> Result<Tensor> {
         let input = Tensor::from_slice(x).to_device(self.device);
@@ -314,9 +320,9 @@ impl Converter {
         skip: i64,
         mode: Window<'_>,
     ) -> Result<Vec<f32>> {
-        let streaming = matches!(mode, Window::Stream);
+        let streaming = matches!(mode, Window::Stream(_));
         let _guard = tch::no_grad_guard();
-        let base = if let Window::File(Some(base)) = mode {
+        let base = if let Window::File(Some(base)) | Window::Stream(Some(base)) = mode {
             base.shallow_clone()
         } else {
             self.encode(x, streaming)?
