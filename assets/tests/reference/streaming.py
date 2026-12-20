@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -39,11 +40,18 @@ def run(dest, mode, index):
     )
     auto = mode.endswith("_auto")
     graphs = "graphs" in mode.split("_")
-    if mode != "rust_auto":
+    if mode.startswith("rust"):
+        os.environ["APPLIO_LEGACY_PITCH_BINS"] = "1" if "legacy" in mode else "0"
+    if auto and mode != "rust_auto":
+        stats = json.loads((dest / f"stream_rust_auto_{index}.json").read_text())
+        settings_size = stats["block_frame"]
+    else:
+        settings_size = 0 if auto else RATE // 10
+    if not (auto and mode.startswith("rust")):
         os.environ["APPLIO_ENABLE_CUDA_GRAPHS"] = str(int(graphs))
     model = dest / "logs/Rust225"
     settings = dict(
-        block_frame=0 if auto else RATE // 10,
+        block_frame=settings_size,
         cross_fade_overlap_size=0.05 if auto else 0.1,
         extra_convert_size=2.5 if auto else 0.5,
         silent_threshold=-90,
@@ -60,12 +68,16 @@ def run(dest, mode, index):
         from rvc.realtime.core import VoiceChanger
         import torch
 
-        if auto:
-            # Always compare the same block size, including on slower GPUs.
-            stats = json.loads((dest / f"stream_rust_auto_{index}.json").read_text())
-            settings["block_frame"] = stats["block_frame"]
         chunks = blocks(dest, settings["block_frame"])
         vc = VoiceChanger(**settings, device="cuda:0")
+        if "aligned" in mode:
+            # RMVPE does not use these bounds during extraction. Only the
+            # quantizer needs mel endpoints to match the training pipeline.
+            pipeline = vc.vc_model.pipeline
+            assert pipeline.f0_method == "rmvpe"
+            assert (pipeline.f0_min, pipeline.f0_max) == (50, 1100)
+            pipeline.f0_min = 1127 * math.log1p(50 / 700)
+            pipeline.f0_max = 1127 * math.log1p(1100 / 700)
         vc.warmup(**params)
         assert bool(vc.vc_model.pipeline._graph_cache) == graphs
         torch.manual_seed(230)
@@ -112,6 +124,30 @@ def run(dest, mode, index):
     print(mode, index, stats, flush=True)
 
 
+def compare_outputs(dest, index, modes, reference, aligned, legacy):
+    def compare(mode, baseline):
+        error = spectral_error(
+            dest / f"stream_{baseline}_{index}.wav",
+            dest / f"stream_{mode}_{index}.wav",
+        )
+        print("log-mel MAE vs", baseline, index, mode, error, flush=True)
+        return error
+
+    # Report the intentional algorithm change separately. Keep the
+    # same parity bound for both the original and corrected scales.
+    compare("rust_auto" if "rust_auto" in modes else "rust", reference)
+    for mode in modes:
+        if mode in (reference, aligned):
+            continue
+        corrected = mode.startswith("rust") and mode != legacy
+        baseline = aligned if corrected else reference
+        error = compare(mode, baseline)
+        if not error < 0.02:
+            raise AssertionError(
+                f"{mode} vs {baseline} log-mel MAE {error} (limit 0.02)"
+            )
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("benchmark", type=Path)
@@ -135,6 +171,12 @@ if __name__ == "__main__":
                 if args.gradio
                 else ["python_graphs", "rust_graphs"]
             )
+        reference = "python"
+        if args.gradio:
+            reference = "python_graphs_auto" if args.graphs else "python_auto"
+        aligned = reference.replace("python", "python_aligned")
+        legacy = "rust_legacy" + ("_auto" if args.gradio else "")
+        modes.extend([aligned, legacy])
         for index in (0, 1):
             for mode in modes:
                 subprocess.run(
@@ -149,14 +191,5 @@ if __name__ == "__main__":
                     ],
                     check=True,
                 )
-            reference_mode = "python"
-            if args.gradio:
-                reference_mode = "python_graphs_auto" if args.graphs else "python_auto"
-            reference = dest / f"stream_{reference_mode}_{index}.wav"
-            for mode in modes:
-                if mode == reference_mode:
-                    continue
-                path = dest / f"stream_{mode}_{index}.wav"
-                error = spectral_error(reference, path)
-                print("log-mel MAE vs", reference_mode, index, mode, error, flush=True)
-                assert error < 0.02
+
+            compare_outputs(dest, index, modes, reference, aligned, legacy)

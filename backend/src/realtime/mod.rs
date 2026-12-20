@@ -166,22 +166,20 @@ impl History {
         }
         .min(self.wave.len());
         let mut track = tracker.extract(&self.wave[self.wave.len() - n..])?;
-        let mut tuning = converter.options.tuning();
-        if tuning.autotune.is_some() {
-            tuning.target = None;
-            tuning.semitones = 0.;
-        }
-        tuning.apply(&mut track);
+        self.store_pitch(&mut track, size, &converter.options);
+        Ok(())
+    }
+    fn store_pitch(&mut self, track: &mut [f32], size: usize, options: &Options) {
+        options.tuning().apply(track);
         let fresh = if track.len() > 4 {
             &track[3..track.len() - 1]
         } else {
-            &track
+            &track[..]
         };
         let m = fresh.len().min(self.pitch.len());
         let offset = self.pitch.len() - m;
         self.pitch.copy_within(size / 160.., 0);
         self.pitch[offset..].copy_from_slice(&fresh[fresh.len() - m..]);
-        Ok(())
     }
 }
 
@@ -256,9 +254,12 @@ impl Stream {
             x = h.formant.process(&x, p.formant_qfrency, p.formant_timbre)?;
         }
         let volume = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        // Advance the detector through quiet blocks too, otherwise a pause
+        // freezes both WebRTC and our 200 ms speech hold.
         let silence = !warmup
-            && (volume < 10f32.powf(cfg.silent_threshold / 20.)
-                || h.vad.as_mut().is_some_and(|v| !v.active(&x, volume)));
+            && !cfg.pass_through
+            && (h.vad.as_mut().is_some_and(|v| !v.active(&x, volume))
+                || volume < 10f32.powf(cfg.silent_threshold / 20.));
         let audio = if cfg.pass_through {
             input.into_owned()
         } else if silence {
@@ -403,6 +404,30 @@ impl Stream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn realtime_autotune_keeps_pitch_controls_and_silence() {
+        let mut history = History::new(&StreamOptions::default(), 48000);
+        for (shift, target, expected) in [
+            (12., None, 440.),
+            (-12., None, 110.),
+            (0., Some(440.), 440.),
+        ] {
+            let options = Options {
+                pitch: shift,
+                f0_autotune: true,
+                proposed_pitch: target.is_some(),
+                proposed_pitch_threshold: target.unwrap_or(155.),
+                ..Options::default()
+            };
+            let mut track = [0., 0., 0., 219., 0., 219., 0.];
+            history.store_pitch(&mut track, 3 * 160, &options);
+            assert_eq!(
+                history.pitch.last_chunk::<3>(),
+                Some(&[expected, 0., expected])
+            );
+        }
+    }
+
     #[test]
     fn automatic_chunk_preserves_overlap_and_headroom() {
         let mut cfg = StreamOptions {

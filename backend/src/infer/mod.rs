@@ -136,6 +136,7 @@ pub struct Converter {
     pub predictor: Option<PitchTracker>,
     index: Option<Index>,
     stream_index: Option<crate::index::StreamIndex>,
+    legacy_pitch_bins: bool,
     voice_stamp: Option<(u64, std::time::SystemTime)>,
     index_stamp: Option<(PathBuf, u64, std::time::SystemTime)>,
     pub options: Options,
@@ -196,6 +197,7 @@ impl Converter {
             graphs: (matches!(purpose, Purpose::Realtime)
                 && crate::runtime::graph::enabled(device))
             .then(StreamGraphs::default),
+            legacy_pitch_bins: std::env::var("APPLIO_LEGACY_PITCH_BINS").as_deref() == Ok("1"),
             stream_index: if matches!(purpose, Purpose::Realtime) {
                 index
                     .as_ref()
@@ -385,7 +387,7 @@ impl Converter {
                 .context("missing F0")?
                 .get(..frames as usize)
                 .context("F0 shorter than features")?;
-            let bins = if streaming {
+            let bins = if streaming && self.legacy_pitch_bins {
                 pitch::stream_coarse(values)
             } else {
                 pitch::coarse(values)
@@ -588,8 +590,8 @@ fn batch_jobs(input: &Path, output: &Path, format: Format) -> Result<Vec<(PathBu
     Ok(jobs)
 }
 
-/// Choose low-energy boundaries near the target chunk length. Keep two
-/// seconds of reflected context and align every cut to the F0 hop.
+/// Each HuBERT feature covers two pitch hops. Cut on this grid so a
+/// segment never drops half a feature and shifts the rest of the file.
 fn split_points(wave: &[f32], device: Device) -> Vec<usize> {
     let (center, query, max) = if device == Device::Mps {
         (30, 5, 32)
@@ -599,28 +601,30 @@ fn split_points(wave: &[f32], device: Device) -> Vec<usize> {
     if wave.len() + HOP <= max * 16000 {
         return vec![];
     }
-    let mut cuts = Vec::new();
-    let padded = audio::reflect(wave, HOP / 2);
-    for mid in (center * 16000..wave.len()).step_by(center * 16000) {
-        let start = mid - query * 16000;
-        let stop = (mid + query * 16000).min(wave.len() - HOP * 3);
-        if stop <= start {
-            continue;
-        }
-        let mut sum = padded[start..start + HOP]
-            .iter()
-            .map(|&v| v as f64)
-            .sum::<f64>();
-        let mut best = (sum.abs(), start);
-        for i in start + 1..stop {
-            sum += f64::from(padded[i + HOP - 1]) - f64::from(padded[i - 1]);
-            if sum.abs() < best.0 {
-                best = (sum.abs(), i)
-            }
-        }
-        cuts.push(best.1 / HOP * HOP);
-    }
-    cuts
+    let stride = center * 16000;
+    let radius = query * 16000;
+    (stride..wave.len())
+        .step_by(stride)
+        .filter_map(|mid| {
+            let stop = (mid + radius).min(wave.len() - HOP * 3);
+            // Score only usable boundaries. Signed amplitudes can cancel
+            // even for loud tones, so minimize energy in the surrounding 20 ms.
+            (mid - radius..stop)
+                .step_by(2 * HOP)
+                .map(|i| {
+                    let energy = wave[i - HOP..i + HOP]
+                        .iter()
+                        .map(|&x| f64::from(x).powi(2))
+                        .sum::<f64>();
+                    (i, energy)
+                })
+                .min_by(|(i, a), (j, b)| {
+                    a.total_cmp(b)
+                        .then_with(|| i.abs_diff(mid).cmp(&j.abs_diff(mid)))
+                })
+                .map(|(i, _)| i)
+        })
+        .collect()
 }
 
 impl Voice {
@@ -670,6 +674,36 @@ impl Voice {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cuts_choose_quiet_frames_over_loud_zero_mean_audio() {
+        let mut wave = [0.8, -0.8].repeat(42 * 8000);
+        let quiet = 37 * 16000;
+        wave[quiet - HOP..quiet + HOP].fill(0.001);
+        assert_eq!(split_points(&wave, Device::Cpu), [quiet]);
+    }
+    #[test]
+    fn feature_clock_is_continuous_across_long_file_cuts() {
+        for device in [Device::Cpu, Device::Mps] {
+            let mut wave = vec![0.3; 118 * 16000 + 137];
+            for second in 1..118 {
+                let i = second * 16000 + HOP;
+                wave[i - HOP / 2..i + HOP / 2].fill(0.);
+            }
+            let cuts = split_points(&wave, device);
+            assert!(cuts.len() >= 3);
+            // ContentVec uses a 400-sample receptive field and 320-sample stride.
+            let features = |len| (len + 2 * PAD - 400) / 320 + 1 - 2 * PAD / 320;
+            let mut start = 0;
+            let mut total = 0;
+            for end in cuts {
+                assert_eq!(end % 320, 0);
+                assert_eq!(features(end - start + HOP) * 320, end - start);
+                total += features(end - start + HOP);
+                start = end;
+            }
+            assert_eq!(total + features(wave.len() - start), features(wave.len()));
+        }
+    }
     #[test]
     fn batch_names_are_distinct_and_repeatable() -> Result<()> {
         let tmp = tempfile::tempdir()?;

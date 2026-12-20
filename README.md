@@ -70,6 +70,7 @@ After pulling updates, rerun the installer to keep Gradio and the engine in sync
 | `APPLIO_MODELS_DIR` | Store shared models and pretrained weights outside `models/`. |
 | `APPLIO_CONFIG_FILE` | Choose a settings file for both Gradio and the CLI. Gradio defaults to `assets/config.json`. |
 | `APPLIO_OFFLINE=1` | Require local model files. Download the models you need before going offline. |
+| `APPLIO_LEGACY_PITCH_BINS=1` | Restore the original Python realtime pitch mapping. By default, realtime uses the same pitch bins as training and file conversion. |
 | `APPLIO_PROGRESS=never` | Replace terminal progress bars with plain summaries. Use `always` to show bars in captured output. |
 
 ## CLI and Python

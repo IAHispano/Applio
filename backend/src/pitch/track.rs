@@ -320,6 +320,9 @@ pub fn stream_coarse(hz: &[f32]) -> Vec<i64> {
         .collect()
 }
 
+/// RVC encodes 50–1100 Hz in 255 bins uniformly spaced in mel.
+/// Convert both endpoints with the same transform as the samples. The
+/// common mel scale factor cancels when normalizing to the interval.
 pub fn coarse(hz: &[f32]) -> Vec<i64> {
     let mel = |f: f64| (1. + f / 700.).ln();
     let (low, high) = (mel(50.), mel(1100.));
@@ -352,6 +355,19 @@ mod tests {
             );
         }
         Ok(())
+    }
+    #[test]
+    fn pitch_bins_round_trip_the_model_scale() {
+        // Construct the frequencies independently via the inverse mel scale.
+        let min = 2595. * (1. + 50. / 700_f64).log10();
+        let max = 2595. * (1. + 1100. / 700_f64).log10();
+        let frequencies: Vec<_> = (0..255)
+            .map(|i| {
+                let mel = min + (max - min) * i as f64 / 254.;
+                (700. * (10_f64.powf(mel / 2595.) - 1.)) as f32
+            })
+            .collect();
+        assert_eq!(coarse(&frequencies), (1..=255).collect::<Vec<_>>());
     }
     #[test]
     fn tuning_and_unvoiced() {
