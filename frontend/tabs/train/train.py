@@ -670,7 +670,7 @@ def train_tab():
                 hsvc_embedder_model = gr.Dropdown(
                     filterable=False,
                     label=i18n("HSVC Embedder"),
-                    info=i18n("Content encoder (ContentVec matches HSVC-Base-48k v2 pretrained weights)."),
+                    info=i18n("Content encoder (ContentVec matches HSVC-Base-48k v4.1 pretrained weights)."),
                     choices=["contentvec", "spin-v2", "custom"],
                     value="contentvec",
                     interactive=True,

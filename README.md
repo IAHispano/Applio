@@ -34,6 +34,8 @@
 
 Applio is a powerful voice conversion tool focused on simplicity, quality, and performance. Whether you're an artist, developer, or researcher, Applio offers a straightforward platform for high-quality voice transformations. Its flexible design allows for customization through plugins and configurations, catering to a wide range of projects.
 
+> **New — HSVC v4.1 (48 kHz Harmonic-Spectral Voice Conversion):** This branch includes Applio's next-generation **HSVC** architecture alongside classic RVC v2 — select `Architecture → HSVC` in the Train tab (checkpoints auto-detect in Inference and Realtime). See [`backend/architectures/hsvc/README.md`](./backend/architectures/hsvc/README.md) for pretrained details, CLI usage, and matched RVC v2 benchmarks (`8×` faster offline, `10.1 ms` 80 ms streaming, `−240 dBFS` silence floor, lower EN/ES WER).
+
 ## Terms of Use and Commercial Usage
 
 Using Applio responsibly is essential.

@@ -2,7 +2,7 @@
 
 **HSVC** (*Harmonic-Spectral Voice Conversion*) is Applio's native 48 kHz voice conversion architecture designed as a modern, real-time-capable counterpart to classic RVC v2 (both architectures remain available side-by-side in training, and inference/realtime auto-detect checkpoints automatically).
 
-The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/21e79efba72fa1ca3ca3b99caa80f20bf3c5c652/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, cross-version trade-offs (`v1`/`v2`/`v3`/`v4`/`v4.1`), and limitations.
+The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/main/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, cross-version trade-offs (`v1`/`v2`/`v3`/`v4`/`v4.1`/`v4.1.1`), matched single-speaker RVC v2 comparison, and limitations.
 
 ---
 
@@ -49,7 +49,7 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 - **Multi-rate checkpoint adaptation.** One 48 kHz checkpoint supports synthesis at 24, 32, 40, 44.1, and 48 kHz. The FFT grid and frame timing are approximate after rounding, and fidelity varies with the source.
 - **Quiet pauses.** The released checkpoint uses energy gating and disables additive STFT residuals. The offline benchmark reports a floor of -240 dBFS when RMS falls below its measurement threshold.
 - **Streaming context.** The 2D normalization uses statistics from the whole synthesis window. Feature streaming and Applio's live VoiceChanger callback use separate paths.
-- **Single-speaker fine-tuning.** The content bottleneck is frozen while the timbre bank and backbone adapt. The report's three-track RVC comparison used the earlier 100k-step HSVC checkpoint.
+- **Single-speaker fine-tuning (`v4.1.1`).** Unanchors the `Spec2D` spectral decoder and 100 Hz backbone with light ContentVec projection adaptation, training-only domain-invariant augmentations (`±12 st` prosody F0 jitter, harmonic-stripe masking, 12–40 dB HF cue dropout for 16 kHz bandwidth extension, ContentVec perturbation), and active-RMS control calibration. Fine-tuning converges in ~75–100 epochs (`~10–13 min` on an RTX 3060 Ti).
 - **Drop-in Applio compatibility**: works with Applio's existing ContentVec embedder, RMVPE / FCPE / SwiftF0 pitch extractors, FAISS `.index` retrieval, WebUI Inference, and live Realtime `VoiceChanger`.
 
 ---
@@ -84,19 +84,21 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
 
 > **v4.1 vs v3/v4:** Across the 23-configuration / 18,630-evaluation `vc-benchmark` suite, `v4.1 (15k)` achieves **`69.9 ± 1.0` VC Score (`15–1` wins–losses)**, statistically beating `v3 (350k)` (`69.5`) and outperforming `v4` (`LinearFIRVocoder`, `66.7–67.3`) by `+2.6 to +3.2` points, while delivering `+5.1 dB` richer 8–20 kHz harmonic extension (`-19.9 / -18.3 dB`), `81.7× RT` offline, `10.2 ms` 80 ms streaming, `1,631 MB` offline / `979 MB` streaming VRAM, and stronger 30-epoch single-speaker fine-tuning on `p225` high-pitch singing (`+2.1` to `+2.6` VC Score, `+0.028` to `+0.072` WavLM-SV Target vs. 100-epoch `v3`).
 
+> **v4.1.1 vs RVC v2 (matched `p225` evaluation across 804 unseen utterances):** Trained on identical 213 VCTK `p225` clips (`723.87 s`), identical `PairedBatches` (`seed=42`), and shared ContentVec/RMVPE/FAISS index (`index_rate=0.75`, `pitch=0`), **HSVC v4.1.1 (100 epochs, 13 min on RTX 3060 Ti)** outperforms 200-epoch RVC v2 (44 min) in English WER (`9.16%` vs `9.70%`), Spanish 16 kHz WER (`17.85%` vs `21.22%`, `p < 1e-4`), Pitch F1 across all cohorts (`0.838/0.835/0.943` vs `0.779/0.817/0.908`), singing loudness stability (`±1.0` vs `±1.3 dB` LUFS), offline speed (`81.8×` vs `10.3× RT`), native 80 ms real-time streaming (`10.1 ms` vs N/A), silence floor (`−240.0` vs `−52.8 dBFS`), and 200 Hz comb (`2.88` vs `5.34 dB`), while reaching `0.941` WavLM / `0.753` WeSpeaker on same-gender female English (`0.946 / 0.787` RVC).
+
 ### Quick Usage
-- **WebUI Train:** Select `Architecture → HSVC` in the Train tab and pick any target sampling rate (`32000`, `40000`, `44100`, or `48000 Hz`). The single `hsvc_base_48k.pth` pretrained automatically adapts to your chosen rate.
+- **WebUI Train:** Select `Architecture → HSVC` in the Train tab and pick any target sampling rate (`32000`, `40000`, `44100`, or `48000 Hz`). The single `HSVC-Base-48k_v4.1_21M.pth` pretrained automatically adapts to your chosen rate.
 - **CLI Train:**
   ```bash
-  python core.py train --model-name my_voice --architecture HSVC --sample-rate 40000 --total-epoch 50 --save-every-epoch 10 --batch-size 6
+  python core.py train --model-name my_voice --architecture HSVC --sample-rate 48000 --total-epoch 100 --save-every-epoch 20 --batch-size 6
   ```
 - **Zero-Shot Multi-SR Inference CLI:**
   ```bash
-  hsvc infer --model models/pretraineds/hsvc/hsvc_base_48k.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
+  hsvc infer --model models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
   ```
 - **Convert Checkpoint to Another Sample Rate / FP16:**
   ```bash
-  hsvc convert-sr --input models/pretraineds/hsvc/hsvc_base_48k.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
+  hsvc convert-sr --input models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
 
