@@ -2,7 +2,7 @@
 
 **HSVC** (*Harmonic-Spectral Voice Conversion*) is Applio's native 48 kHz voice conversion architecture designed as a modern, real-time-capable counterpart to classic RVC v2 (both architectures remain available side-by-side in training, and inference/realtime auto-detect checkpoints automatically).
 
-The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/main/paper/HSVC_Technical_Report.pdf) documents the architecture, benchmark protocols, cross-version trade-offs (`v1`/`v2`/`v3`/`v4`/`v4.1`/`v4.1.1`), matched single-speaker RVC v2 comparison, and limitations.
+The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/main/paper/HSVC_Technical_Report.pdf) documents the V5 architecture, benchmark protocols, matched single-speaker RVC v2 comparison, multi-paradigm `vc-benchmark` evaluation, and limitations.
 
 ---
 
@@ -21,7 +21,7 @@ The standalone repository owns the generator, feature streamer, losses, training
 Instead of upsampling raw waveforms through transposed convolutions (`ConvTranspose1d`), HSVC operates directly in the **harmonic-spectral STFT domain** at 48 kHz (`hop = 240` samples = `5 ms`, `n_fft = 2048`, `win = 960` Hann window):
 
 ```text
-ContentVec (50 Hz -> 100 Hz linear) ──► Speaker-Invariant Bottleneck (768 -> 256 -> 384)
+SpIn v2 (50 Hz -> 100 Hz linear) ──► Speaker-Invariant Bottleneck (768 -> 256 -> 384)
                                                     │
 F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourier/Dynamics)
                                                     │
@@ -35,70 +35,60 @@ F0 + VUV Conf + 10 ms Energy + HF Energy ──► Prosody Frontend (19-d Fourie
                                                     │
              ┌──────────────────────────────────────┴──────────────────────────────────────┐
              ▼                                                                             ▼
-   Raised-Cosine Harmonic Source                                             FreqCoord 2D Spectral Refiner
+   Raised-Cosine Harmonic Source                                             Causal FreqCoord 2D Spectral Refiner
   • Aligned + golden-ratio phase-scattered pulses                           • 128-bin ERB + log/lin freq coords
-  • Energy-gated glottal-sync noise                                • 4 × 2D ConvNeXt-GLU FiLM blocks
+  • Energy-gated glottal-sync noise                                         • 4 × Causal Per-Frame ConvNeXt-GLU FiLM
              │                                                                             │
              └─────────────────────────► 256-Band Cepstral Phase Prior ◄──────────────────────┘
                                           Complex Harmonic & Noise Filtering
                                                     │
-                                   Silence-Gated 2048-pt iSTFT (48 kHz)
+                             Silence-Gated 2048-pt iSTFT + Soft Headroom Limiter (48 kHz)
 ```
 
 ### Key Design Choices
-- **Multi-rate checkpoint adaptation.** One 48 kHz checkpoint supports synthesis at 24, 32, 40, 44.1, and 48 kHz. The FFT grid and frame timing are approximate after rounding, and fidelity varies with the source.
-- **Quiet pauses.** The released checkpoint uses energy gating and disables additive STFT residuals. The offline benchmark reports a floor of -240 dBFS when RMS falls below its measurement threshold.
-- **Streaming context.** The 2D normalization uses statistics from the whole synthesis window. Feature streaming and Applio's live VoiceChanger callback use separate paths.
-- **Single-speaker fine-tuning (`v4.1.1`).** Unanchors the `Spec2D` spectral decoder and 100 Hz backbone with light ContentVec projection adaptation, training-only domain-invariant augmentations (`±12 st` prosody F0 jitter, harmonic-stripe masking, 12–40 dB HF cue dropout for 16 kHz bandwidth extension, ContentVec perturbation), and active-RMS control calibration. Fine-tuning converges in ~75–100 epochs (`~10–13 min` on an RTX 3060 Ti).
-- **Drop-in Applio compatibility**: works with Applio's existing ContentVec embedder, RMVPE / FCPE / SwiftF0 pitch extractors, FAISS `.index` retrieval, WebUI Inference, and live Realtime `VoiceChanger`.
+- **Automatic & continuous multi-rate adaptation (`sample_rate="auto"`).** One universal 48 kHz V5 checkpoint adapts natively to **any** sampling rate in `16–48 kHz` (`22k`, `24k`, `32k`, `40k`, `44.1k`, `48k`, etc.). Selecting `auto` measures the dataset's true voice bandwidth (ignoring container headers and ultrasonic noise floors) and snaps to an exact integer-hop rate.
+- **Strict causal 2D normalization.** V5 replaces utterance-wide 2D `GroupNorm` with per-frame frequency-only causal normalization (`spec_2d_causal_norm=True`), guaranteeing exact bounded lookahead (`20 ms` + `5 ms` = `25 ms` decoder context) with zero future leakage during live `80 ms` streaming (`9.9 / 14.4 ms` p50/p95).
+- **Quiet pauses.** Energy gating with `use_spec_res=False` delivers exact digital silence (`-240.0 dBFS`) on both pure silence and inter-phrase pauses.
+- **Single-speaker fine-tuning (`V5`).** Unanchors the `Spec2D` spectral decoder and 100 Hz backbone with light SpIn v2 projection adaptation, training-only domain-invariant augmentations (`±12 st` prosody F0 jitter, harmonic-stripe masking, 12–40 dB HF cue dropout, feature perturbation), and active-RMS control calibration. Fine-tuning converges in ~75–100 epochs (`~10–13 min` on an RTX 3060 Ti). Recommended FAISS retrieval: `index_rate=0.30` (preserves cross-lingual clarity while strengthening speaker timbre).
+- **Drop-in Applio compatibility**: works with SpIn v2 (default for V5), RMVPE / FCPE / SwiftF0 pitch extractors, FAISS `.index` retrieval, WebUI Inference, and live Realtime `VoiceChanger`.
 
 ---
 
-## Pretrained Model Info (`HSVC-Base-48k v4.1`)
+## Pretrained Model Info (`HSVC-Base-48k V5`)
 
 | Property | Value |
 |---|---|
-| **Architecture / Version** | `hsvc` (`v4.1`, `48000_v4_spec`, 15k peak), `48000 Hz` base (`16k–48k Hz`), ContentVec (768-d), `Spec2D` + `soft_headroom_limit` (`±0.85` linear knee), `use_spec_res=False` |
-| **Parameters** | Generator `21.80M` (`83.2 MiB` FP32 / `41.7 MiB` FP16, `768` speaker slots) · Discriminator `5.06M` 12-head `MultiDomainSANDiscriminator` (`19.4 MiB`, `54%` smaller than v3) |
-| **Pretraining Corpus** | [`IAHispano/hsvc-48k-flac-756h`](https://huggingface.co/datasets/IAHispano/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,463` clips) across `597` speakers & singers in `15` languages (`22` held-out source speaker IDs), preprocessed with `45 Hz` HPF, active-RMS calibration, and hybrid (`RMVPE + SwiftF0`) pitch |
-| **Training Objective** | `12`-head SAN (`5` MPD + `3` compressed MRD + `3` HF Phase + `1` Hilbert Envelope) + `HarmonicPeakValleyLoss` + cross-speaker `swap_contrast_loss` + `SubbandEnvelopeLoss` + `45 Hz` HPF + hinged ContentVec anchor (`12.0 / 0.88`) |
-| **Expected Local Path** | `models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth` & `HSVC-Base-48k_v4.1_21M_d.pth` |
-| **HuggingFace Release / Dev** | [`IAHispano/HSVC-Base-48k_v4.1_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v4.1_21M) (default in `https://huggingface.co/IAHispano/Applio/resolve/main/Resources/hsvc/`, override via `APPLIO_HSVC_PRETRAIN_URL`; legacy `v3` & `v2` preserved in [`IAHispano/HSVC-Base-48k_v3_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v3_21M) and [`IAHispano/HSVC-Base-48k_v2_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v2_21M)) |
+| **Architecture / Version** | `hsvc` (`V5`, `48000_v5`, 500k steps from scratch), `48000 Hz` universal base (`16k–48k Hz` / `auto`), **SpIn v2** (768-d), **Causal `Spec2D`** + `soft_headroom_limit` (`±0.85` linear knee), `use_spec_res=False` |
+| **Parameters** | Generator `21.80M` (`83.2 MiB` FP32 / `41.7 MiB` FP16, `768` speaker slots) · Discriminator `5.06M` 12-head `MultiDomainSANDiscriminator` (`19.4 MiB`) · One-Shot Reference Encoder `2.62M` (`10.1 MiB` FP32 / `5.1 MiB` FP16) |
+| **Pretraining Corpus** | [`IAHispano/hsvc-48k-flac-756h`](https://huggingface.co/datasets/IAHispano/hsvc-48k-flac-756h) — `755.97 hours` (`729.80h` train / `566,463` clips) across `597` speakers & singers in `15` languages (`22` held-out source speaker IDs), preprocessed with `45 Hz` HPF, active-RMS calibration, SpIn v2 features, and hybrid (`RMVPE + SwiftF0`) pitch |
+| **Training Objective** | `12`-head SAN (`5` MPD + `3` compressed MRD + `3` HF Phase + `1` Hilbert Envelope) + `HarmonicPeakValleyLoss` + cross-speaker `swap_contrast_loss` + `SubbandEnvelopeLoss` + `45 Hz` HPF + hinged SpIn v2 anchor (`12.0 / 0.84`) |
+| **Expected Local Path** | `models/pretraineds/hsvc/HSVC-Base-48k_v5_21M.pth` & `HSVC-Base-48k_v5_21M_d.pth` |
+| **HuggingFace Release** | [`IAHispano/HSVC-Base-48k_v5_21M`](https://huggingface.co/IAHispano/HSVC-Base-48k_v5_21M) (default mirror in `https://huggingface.co/IAHispano/Applio/resolve/main/Resources/hsvc/`, override via `APPLIO_HSVC_PRETRAIN_URL`) |
 
-### Checksums (`HSVC-Base-48k_v4.1_21M`, default)
-- `HSVC-Base-48k_v4.1_21M.pth` (FP32, 83.2 MiB): `55c4b44d165310a2530fea68bc18a07c6c7cb82db2f709afb9a12405b0c3cc94`
-- `HSVC-Base-48k_v4.1_21M_fp16.pth` (FP16, 41.7 MiB): `acc437c8e4cb065f546d1428e0174ab270f2122f28c4239ce188ce503b81c9ce`
-- `HSVC-Base-48k_v4.1_21M_d.pth` (12-head SAN Disc, 19.4 MiB): `ce702d965d3885d99aa2acfe27c0d5ae7261af18ee792b69f7367d360fe559d1`
+### Checksums (`HSVC-Base-48k_v5_21M`, default)
+- `HSVC-Base-48k_v5_21M.pth` (FP32, 83.24 MiB): `aa37d08b03a6e0ee31852fcae65314fe490428192ed435674ee5dceae5be3763`
+- `HSVC-Base-48k_v5_21M_fp16.pth` (FP16, 41.66 MiB): `52835da0d3c95834ec86808d35d31680c5dd930c1915c9ad74bc6efb9efca5eb`
+- `HSVC-Base-48k_v5_21M_d.pth` (12-head SAN Disc, 19.42 MiB): `c463d0f088550739a5851e3f36e841d3004d5f1d2e17d99daa5f0a7fc17c58ce`
+- `HSVC-Base-48k_v5_21M_ref_encoder.pth` (One-Shot RefEnc FP32, 10.10 MiB): `c53e15efa0726497f5c20a0d91e5bf066ef48d6c67976c4159ace5df518aa784`
+- `HSVC-Base-48k_v5_21M_ref_encoder_fp16.pth` (One-Shot RefEnc FP16, 5.06 MiB): `7be85ce8508065d1a5ac97ec5c90782688c7e671e813801626a8e6625c456091`
 
-<details>
-<summary>Legacy v3 &amp; v2 Checksums (<code>HSVC-Base-48k_v3_21M</code> / <code>v2_21M</code>)</summary>
+> **HSVC V5 vs 14 External Paradigms (`vc-benchmark` Suite 1 & 2, 4,768 evals):** Ranks **#1** (`67.8 ± 1.8` Multi-Spk / `67.6 ± 1.8` One-Shot, `14–0` Holm–Bonferroni across 16 systems) with `79.1× RT` offline, `9.9 / 14.4 ms` live `80 ms` streaming, `-240.0 dBFS` silence & pause floor, `1.23 dB` LUFS SD, and `0.918–0.922` Pitch F1 at `+12 st` octave-up transposition (`4.1–4.2%` octave error vs `17.0–50.5%` in external SVC systems).
 
-- `HSVC-Base-48k_v3_21M.pth` (FP32, 81.5 MiB): `e1830f95e40791cf08e41da503dbdd99c6b5a232024f6c473f0cfa370c857327`
-- `HSVC-Base-48k_v3_21M_fp16.pth` (FP16, 40.8 MiB): `a913e645fa1ce7f146cdbca5eca4dc35464bdc2e6de1cb8368de53e40dc0e0c7`
-- `HSVC-Base-48k_v3_21M_d.pth` (Disc, 42.0 MiB): `85ab8d911fe2068c89b344242fc970687dd6b77dd562ffb87a0afdd2780067e6`
-- `HSVC-Base-48k_v2_21M.pth` (FP32, 81.5 MiB): `8d3cbf8ea14377e404ccd84c0c7a470686371d5e223f86a1aed52dd77e3d467c`
-- `HSVC-Base-48k_v2_21M_fp16.pth` (FP16, 40.8 MiB): `48943469f97206ea8cf72cba1ed48f228cd58f3a4aa3cb6459e31f5589bd20a1`
-- `HSVC-Base-48k_v2_21M_d.pth` (Disc, 42.0 MiB): `834deec81f2d7d28e5e800c43ce8f5602bd6291774d607c7b83c80758c2f132d`
-
-</details>
-
-> **v4.1 vs v3/v4:** Across the 23-configuration / 18,630-evaluation `vc-benchmark` suite, `v4.1 (15k)` achieves **`69.9 ± 1.0` VC Score (`15–1` wins–losses)**, statistically beating `v3 (350k)` (`69.5`) and outperforming `v4` (`LinearFIRVocoder`, `66.7–67.3`) by `+2.6 to +3.2` points, while delivering `+5.1 dB` richer 8–20 kHz harmonic extension (`-19.9 / -18.3 dB`), `81.7× RT` offline, `10.2 ms` 80 ms streaming, `1,631 MB` offline / `979 MB` streaming VRAM, and stronger 30-epoch single-speaker fine-tuning on `p225` high-pitch singing (`+2.1` to `+2.6` VC Score, `+0.028` to `+0.072` WavLM-SV Target vs. 100-epoch `v3`).
-
-> **v4.1.1 vs RVC v2 (matched `p225` evaluation across 804 unseen utterances):** Trained on identical 213 VCTK `p225` clips (`723.87 s`), identical `PairedBatches` (`seed=42`), and shared ContentVec/RMVPE/FAISS index (`index_rate=0.75`, `pitch=0`), **HSVC v4.1.1 (100 epochs, 13 min on RTX 3060 Ti)** outperforms 200-epoch RVC v2 (44 min) in English WER (`9.16%` vs `9.70%`), Spanish 16 kHz WER (`17.85%` vs `21.22%`, `p < 1e-4`), Pitch F1 across all cohorts (`0.838/0.835/0.943` vs `0.779/0.817/0.908`), singing loudness stability (`±1.0` vs `±1.3 dB` LUFS), offline speed (`81.8×` vs `10.3× RT`), native 80 ms real-time streaming (`10.1 ms` vs N/A), silence floor (`−240.0` vs `−52.8 dBFS`), and 200 Hz comb (`2.88` vs `5.34 dB`), while reaching `0.941` WavLM / `0.753` WeSpeaker on same-gender female English (`0.946 / 0.787` RVC).
+> **HSVC V5 vs RVC v2 (matched `p225` evaluation across 804 unseen utterances):** Trained on identical 213 VCTK `p225` clips (`723.87 s`), **HSVC V5 (100 epochs, `index_rate=0.0/0.30`)** outperforms 200-epoch RVC v2 (`index_rate=0.75`) in English WER (`7.27–7.56%` vs `9.70%`), Spanish 16 kHz WER (`13.84–15.40%` vs `21.22%`), Singing Pitch F1 (`0.953` vs `0.908`), silence floor (`−240.0` vs `−52.8 dBFS`), and 200 Hz comb (`−1.79` vs `5.34 dB`), while matching target speaker similarity at `ir=0.75` (`0.903` EN / `0.829` Singing WavLM-SV).
 
 ### Quick Usage
-- **WebUI Train:** Select `Architecture → HSVC` in the Train tab and pick any target sampling rate (`32000`, `40000`, `44100`, or `48000 Hz`). The single `HSVC-Base-48k_v4.1_21M.pth` pretrained automatically adapts to your chosen rate.
-- **CLI Train:**
+- **WebUI Train:** Select `Architecture → HSVC` in the Train tab and leave Sampling Rate on `auto` (detects true dataset voice bandwidth automatically) or pick any rate in `16000–48000 Hz`. The single `HSVC-Base-48k_v5_21M.pth` pretrained automatically adapts to the chosen rate.
+- **CLI Train (Auto-SR):**
   ```bash
-  python core.py train --model-name my_voice --architecture HSVC --sample-rate 48000 --total-epoch 100 --save-every-epoch 20 --batch-size 6
+  python core.py train --model-name my_voice --architecture HSVC --sample-rate auto --total-epoch 100 --save-every-epoch 20 --batch-size 6
   ```
 - **Zero-Shot Multi-SR Inference CLI:**
   ```bash
-  hsvc infer --model models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
+  hsvc infer --model models/pretraineds/hsvc/HSVC-Base-48k_v5_21M.pth --input in.wav --output out_32k.wav --speaker exp_ex01 --target-sr 32000
   ```
 - **Convert Checkpoint to Another Sample Rate / FP16:**
   ```bash
-  hsvc convert-sr --input models/pretraineds/hsvc/HSVC-Base-48k_v4.1_21M.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
+  hsvc convert-sr --input models/pretraineds/hsvc/HSVC-Base-48k_v5_21M.pth --out-dir ./converted --rates 32000 40000 44100 48000 --fp16
   ```
 - **Inference & Realtime:** Select any `.pth` model (HSVC at 32k/40k/44.1k/48k or classic RVC v2); Applio automatically detects the architecture and target sample rate.
 

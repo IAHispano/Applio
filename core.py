@@ -484,7 +484,7 @@ def run_tts_script(
 def run_hsvc_prepare_script(
     model_name: str,
     dataset_path: str,
-    sample_rate: int,
+    sample_rate,
     cpu_cores: int,
     gpu: str = "0",
     cut_preprocess: str = "Automatic",
@@ -492,7 +492,7 @@ def run_hsvc_prepare_script(
     chunk_len: float = 6.0,
     overlap_len: float = 0.3,
     normalization_mode: str = "active_rms",
-    embedder_model: str = "contentvec",
+    embedder_model: str = "spin-v2",
     embedder_model_custom: str = None,
     f0_method: str = "rmvpe",
     filter_bad_slices: bool = True,
@@ -536,6 +536,11 @@ def run_hsvc_prepare_script(
     if f0_arg not in ("rmvpe", "rmvpe_high", "swiftf0", "hybrid"):
         f0_arg = "rmvpe"
 
+    sr_arg = (
+        "auto"
+        if str(sample_rate).strip().lower() == "auto"
+        else str(int(sample_rate))
+    )
     command = [
         python,
         "-m",
@@ -543,7 +548,7 @@ def run_hsvc_prepare_script(
         "prepare",
         "--dataset-dir", str(dataset_path),
         "--exp-dir", str(exp_dir),
-        "--sample-rate", str(int(sample_rate)),
+        "--sample-rate", sr_arg,
         "--cut-mode", str(cut_preprocess),
         "--normalization", norm_arg,
         "--chunk-len", str(float(chunk_len)),
@@ -575,7 +580,7 @@ def run_hsvc_prepare_script(
             with open(qa_path, "r", encoding="utf-8") as f:
                 qa = json.load(f)
             lines = [
-                f"Model {model_name} prepared (HSVC single-pass, f0={qa.get('f0_method', f0_arg)}): "
+                f"Model {model_name} prepared (HSVC single-pass, sr={qa.get('sample_rate', sr_arg)} Hz, f0={qa.get('f0_method', f0_arg)}): "
                 f"{qa.get('num_slices', 0)} slices ({qa.get('total_duration_hms', '00:00:00')}, "
                 f"median {qa.get('median_slice_sec', 0):.1f}s, "
                 f"BW {qa.get('median_effective_bw_hz', 0)/1000.0:.1f} kHz, "
@@ -730,11 +735,16 @@ def run_train_script(
         from backend.architectures.hsvc import require_hsvc
 
         require_hsvc()
-        sr_int = int(sample_rate)
-        if sr_int < 16000 or sr_int > 48000:
-            raise ValueError(
-                f"HSVC supports sample rates in 16000–48000 Hz (got {sample_rate} Hz)."
-            )
+        is_auto_sr = str(sample_rate).strip().lower() == "auto"
+        if is_auto_sr:
+            sr_cli_arg = "auto"
+        else:
+            sr_int = int(sample_rate)
+            if sr_int < 16000 or sr_int > 48000:
+                raise ValueError(
+                    f"HSVC supports sample rates in 16000–48000 Hz or 'auto' (got {sample_rate})."
+                )
+            sr_cli_arg = str(sr_int)
         if pretrained:
             if custom_pretrained:
                 pg = (g_pretrained_path or "").strip()
@@ -755,7 +765,7 @@ def run_train_script(
                             "Custom pretrained HSVC discriminator file must exist and be non-empty."
                         )
             else:
-                pg, pd = pretrained_selector("HSVC", sr_int)
+                pg, pd = pretrained_selector("HSVC", sr_cli_arg)
         else:
             pg, pd = "", ""
 
@@ -767,7 +777,7 @@ def run_train_script(
             "train",
             "--exp-dir", exp_dir,
             "--model-name", str(model_name),
-            "--sample-rate", str(sr_int),
+            "--sample-rate", sr_cli_arg,
             "--epochs", str(total_epoch),
             "--save-every-epoch", str(save_every_epoch),
             "--batch-size", str(batch_size),
@@ -1341,9 +1351,9 @@ def preprocess(**kwargs):
 @click.option("--dataset-path", required=True, help="Path to the dataset folder.")
 @click.option(
     "--sample-rate",
-    type=click.Choice(["32000", "40000", "44100", "48000"]),
-    default="48000",
-    help="Target sampling rate.",
+    type=str,
+    default="auto",
+    help="Target sampling rate (16000-48000 Hz, or 'auto' to detect true voice bandwidth).",
 )
 @click.option(
     "--cpu-cores", type=click.IntRange(1, 64), default=4, help="Number of CPU worker threads."
@@ -1382,8 +1392,8 @@ def preprocess(**kwargs):
             "custom",
         ]
     ),
-    default="contentvec",
-    help="Content embedder model.",
+    default="spin-v2",
+    help="Content embedder model (spin-v2 matches HSVC V5).",
 )
 @click.option("--embedder-model-custom", type=str, default=None, help="Path to custom embedder folder.")
 @click.option(
@@ -1399,10 +1409,12 @@ def preprocess(**kwargs):
 )
 def hsvc_prepare(**kwargs):
     """Unified HSVC single-pass dataset preparation (slice + calibrate + QA + batched feature extraction)."""
+    sr_raw = str(kwargs["sample_rate"]).strip()
+    sr_val = "auto" if sr_raw.lower() == "auto" else int(sr_raw)
     result = run_hsvc_prepare_script(
         model_name=kwargs["model_name"],
         dataset_path=kwargs["dataset_path"],
-        sample_rate=int(kwargs["sample_rate"]),
+        sample_rate=sr_val,
         cpu_cores=kwargs["cpu_cores"],
         gpu=kwargs["gpu"],
         cut_preprocess=kwargs["cut_preprocess"],
@@ -1528,8 +1540,8 @@ def extract(**kwargs):
 @click.option(
     "--sample-rate",
     required=True,
-    type=click.Choice(["32000", "40000", "44100", "48000"]),
-    help="Training sampling rate. 44.1 kHz is HSVC-only.",
+    type=str,
+    help="Training sampling rate (32000/40000/48000 for RVC; 16000-48000 or 'auto' for HSVC).",
 )
 @click.option(
     "--batch-size", type=click.IntRange(1, 50), default=8, help="Training batch size."
@@ -1574,13 +1586,22 @@ def train(**kwargs):
     """Train an RVC or HSVC model."""
     arch = kwargs["architecture"].upper()
     voc = "HSVC" if arch == "HSVC" else kwargs["vocoder"]
+    sr_raw = str(kwargs["sample_rate"]).strip()
+    if sr_raw.lower() == "auto":
+        if arch != "HSVC" and voc.upper() != "HSVC":
+            raise click.BadParameter(
+                "'auto' sample rate is only supported by HSVC.", param_hint="--sample-rate"
+            )
+        sr_val = "auto"
+    else:
+        sr_val = int(sr_raw)
     result = run_train_script(
         model_name=kwargs["model_name"],
         save_every_epoch=kwargs["save_every_epoch"],
         save_only_latest=kwargs["save_only_latest"],
         save_every_weights=kwargs["save_every_weights"],
         total_epoch=kwargs["total_epoch"],
-        sample_rate=int(kwargs["sample_rate"]),
+        sample_rate=sr_val,
         batch_size=kwargs["batch_size"],
         gpu=kwargs["gpu"],
         pretrained=kwargs["pretrained"],

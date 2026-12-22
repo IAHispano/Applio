@@ -421,7 +421,7 @@ def train_tab():
                 return run_hsvc_prepare_script(
                     model_name=m_name,
                     dataset_path=d_path,
-                    sample_rate=int(sr_val),
+                    sample_rate=("auto" if str(sr_val).strip().lower() == "auto" else int(sr_val)),
                     cpu_cores=int(cores_val),
                     gpu=str(gpu_val),
                     cut_preprocess=cut_val,
@@ -491,9 +491,10 @@ def train_tab():
                 sampling_rate = gr.Dropdown(
                     filterable=False,
                     label=i18n("Sampling Rate"),
-                    info=i18n("The sampling rate of the audio files."),
+                    info=i18n("Target audio sampling rate ('auto' on HSVC detects true voice bandwidth and adapts natively in 16-48 kHz)."),
                     choices=["32000", "40000", "48000"],
                     value="40000",
+                    allow_custom_value=True,
                     interactive=True,
                 )
                 vocoder = gr.Dropdown(
@@ -670,9 +671,9 @@ def train_tab():
                 hsvc_embedder_model = gr.Dropdown(
                     filterable=False,
                     label=i18n("HSVC Embedder"),
-                    info=i18n("Content encoder (ContentVec matches HSVC-Base-48k v4.1 pretrained weights)."),
-                    choices=["contentvec", "spin-v2", "custom"],
-                    value="contentvec",
+                    info=i18n("Content encoder (spin-v2 matches HSVC-Base-48k V5 pretrained weights; recommended inference index_rate=0.30)."),
+                    choices=["spin-v2", "contentvec", "custom"],
+                    value="spin-v2",
                     interactive=True,
                 )
             hsvc_filter_bad = gr.Checkbox(
@@ -1111,8 +1112,8 @@ def train_tab():
                 if architecture == "HSVC":
                     return (
                         {
-                            "choices": ["32000", "40000", "44100", "48000"],
-                            "value": "48000",
+                            "choices": ["auto", "32000", "40000", "44100", "48000"],
+                            "value": "auto",
                             "__type__": "update",
                         },
                         {
@@ -1146,9 +1147,9 @@ def train_tab():
             def toggle_vocoder(vocoder):
                 if vocoder == "HSVC":
                     return {
-                        "choices": ["32000", "40000", "44100", "48000"],
+                        "choices": ["auto", "32000", "40000", "44100", "48000"],
                         "__type__": "update",
-                        "value": "48000",
+                        "value": "auto",
                     }
                 elif vocoder == "HiFi-GAN":
                     return {

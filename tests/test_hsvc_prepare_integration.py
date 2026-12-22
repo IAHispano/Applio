@@ -58,9 +58,12 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(core, "logs_path", tmp):
             with patch.object(core, "run_quiet", side_effect=run_help) as run:
-                result = core.run_hsvc_prepare_script("demo", tmp, 48000, 1, gpu="-")
+                result = core.run_hsvc_prepare_script("demo", tmp, "auto", 1, gpu="-")
                 self.assertIn("prepared", result)
                 run.assert_called_once()
+                cmd = run.call_args.args[0]
+                self.assertIn("auto", cmd)
+                self.assertIn("spin-v2", cmd)
 
             with patch.object(core, "run_quiet", side_effect=run_help) as run, patch.object(
                 core, "run_index_script"
@@ -71,7 +74,7 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
                     save_only_latest=True,
                     save_every_weights=False,
                     total_epoch=1,
-                    sample_rate=48000,
+                    sample_rate="auto",
                     batch_size=1,
                     gpu="-",
                     pretrained=False,
@@ -80,6 +83,7 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
                 )
                 self.assertIn("trained successfully", result)
                 run.assert_called_once()
+                self.assertIn("auto", run.call_args.args[0])
 
     def test_voice_converter_preserves_speaker_map_on_get_vc(self):
         from backend.infer.infer import VoiceConverter

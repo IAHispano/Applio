@@ -13,7 +13,6 @@ import torch
 from scipy.ndimage import uniform_filter1d
 
 from hsvc import (
-    DualDomainDiscriminator,
     HardenedSpectralSpeakerCritic,
     HSVCConfig,
     HSVCGenerator,
@@ -21,6 +20,7 @@ from hsvc import (
     HSVCReferenceEncoder,
     HSVCReferenceEncoderConfig,
     HSVCStreamer,
+    MultiDomainSANDiscriminator,
     UtteranceSpeakerAdversary,
     is_hsvc_checkpoint,
     compute_energy_100hz_torch,
@@ -44,7 +44,7 @@ def measure_stationary_comb_db(wav: np.ndarray, sr: int = 48000, comb_hz: float 
 
 
 def test_shapes_and_configs():
-    for config in ("48000", "48000_base"):
+    for config in ("48000_v5",):
         cfg_path = get_config_path(config)
         with open(cfg_path) as f:
             cfg = HSVCConfig.from_dict(json.load(f)["model"])
@@ -193,18 +193,18 @@ def test_training_modules_and_torch_energy():
     e16, hf16 = compute_energy_100hz_torch(torch.randn(1, 16000) * 0.1, 16000, 100)
     e48, hf48 = compute_energy_100hz_torch(torch.randn(1, 48000) * 0.1, 48000, 100)
     assert e16.shape == (1, 100) and e48.shape == (1, 100) and hf16.shape == (1, 100) and hf48.shape == (1, 100)
-    D = DualDomainDiscriminator()
+    D = MultiDomainSANDiscriminator(sample_rate=48000)
     L = HSVCLoss()
     A = UtteranceSpeakerAdversary(256, 16)
     C = HardenedSpectralSpeakerCritic(16)
     y = torch.randn(2, 1, 480 * 40) * 0.1
     yh = torch.randn(2, 1, 480 * 40) * 0.1
-    assert len(D(y, yh)[0]) == 8
+    assert len(D(y, yh)[0]) == 12
     ls = L(y, yh, torch.full((2, 40), -20.0))
     assert all(torch.isfinite(v) for v in ls.values())
     assert A(torch.randn(2, 40, 256), torch.ones(2, 40)).shape == (2, 16)
     assert C(y, torch.ones(2, 40), apply_specaug=True)[0].shape == (2, 16)
-    print("  [OK] DualDomainDiscriminator, HSVCLoss, Adversary, Critic & torch energy extractor")
+    print("  [OK] MultiDomainSANDiscriminator, HSVCLoss, Adversary, Critic & torch energy extractor")
 
 
 def test_multi_sample_rate_adaptation():

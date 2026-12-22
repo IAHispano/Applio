@@ -64,8 +64,8 @@ pretraineds_hsvc_list = [
     (
         "hsvc/",
         [
-            "HSVC-Base-48k_v4.1_21M.pth",
-            "HSVC-Base-48k_v4.1_21M_d.pth",
+            "HSVC-Base-48k_v5_21M.pth",
+            "HSVC-Base-48k_v5_21M_d.pth",
         ],
     ),
 ]
@@ -225,13 +225,18 @@ def ensure_pretrained(vocoder, sample_rate):
     """Download only the default G/D pair needed for this training run."""
     migrate_legacy_models()
     if str(vocoder).upper() == "HSVC":
-        sr_int = int(sample_rate)
-        if sr_int < 16000 or sr_int > 48000:
-            raise ValueError(
-                f"HSVC universal pretrained supports 16000-48000 Hz (got {sample_rate} Hz)"
-            )
+        is_auto = str(sample_rate).strip().lower() == "auto"
+        if not is_auto:
+            sr_int = int(sample_rate)
+            if sr_int < 16000 or sr_int > 48000:
+                raise ValueError(
+                    f"HSVC universal pretrained supports 16000-48000 Hz or 'auto' (got {sample_rate})"
+                )
+            sr_desc = f"{sr_int} Hz"
+        else:
+            sr_desc = "auto-detected dataset bandwidth"
         remote = "hsvc/"
-        files = ["HSVC-Base-48k_v4.1_21M.pth", "HSVC-Base-48k_v4.1_21M_d.pth"]
+        files = ["HSVC-Base-48k_v5_21M.pth", "HSVC-Base-48k_v5_21M_d.pth"]
         local_dir = os.path.abspath(folder_mapping_list[remote])
         os.makedirs(local_dir, exist_ok=True)
         paths = [os.path.join(local_dir, f) for f in files]
@@ -240,7 +245,7 @@ def ensure_pretrained(vocoder, sample_rate):
                 "APPLIO_HSVC_PRETRAIN_URL", f"{url_base}/hsvc"
             ).rstrip("/")
             print(
-                f"Downloading universal HSVC v4.1 pretrained (48 kHz -> adapts to {sr_int} Hz) from {hsvc_base_url}...",
+                f"Downloading universal HSVC V5 pretrained (48 kHz -> adapts to {sr_desc}) from {hsvc_base_url}...",
                 flush=True,
             )
             with tqdm(
@@ -253,7 +258,7 @@ def ensure_pretrained(vocoder, sample_rate):
                         except Exception as e:
                             raise RuntimeError(
                                 f"Failed to download HSVC pretrained '{fname}' from {hsvc_base_url}/{fname}: {e}\n"
-                                f"Place HSVC-Base-48k_v4.1_21M.pth and HSVC-Base-48k_v4.1_21M_d.pth in '{local_dir}' "
+                                f"Place HSVC-Base-48k_v5_21M.pth and HSVC-Base-48k_v5_21M_d.pth in '{local_dir}' "
                                 f"(or set APPLIO_HSVC_PRETRAIN_URL)."
                             ) from e
         if not all(is_downloaded(file) for file in paths):
