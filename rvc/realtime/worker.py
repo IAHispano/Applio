@@ -163,13 +163,14 @@ def _apply_config(vc: VoiceChanger, cfg):
     # parameters activate a lazy index when the strength becomes positive.
     index_path = cfg.get("index_path")
     if index_path is not None and (index_path or "") != (vc.vc_model.index_path or ""):
+        from rvc.lib.utils import resolve_index_path
         from rvc.realtime.utils.torch import IndexWrapper
 
         vc.vc_model.pipeline._graph_cache = None
         vc.vc_model.pipeline.big_tsr = None
         vc.vc_model.pipeline.index = (
             IndexWrapper(
-                index_path.strip().strip('"').strip().replace("trained", "added"),
+                resolve_index_path(index_path),
                 device=vc.device,
                 dtype=vc.vc_model.dtype,
             )

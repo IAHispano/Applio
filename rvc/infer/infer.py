@@ -19,7 +19,7 @@ sys.path.append(now_dir)
 
 import rvc.lib.zluda  # sets MIOPEN_FIND_MODE on AMD; must land before the first conv
 from rvc.infer.pipeline import Pipeline as VC
-from rvc.lib.utils import load_audio_infer, load_embedding
+from rvc.lib.utils import load_audio_infer, load_embedding, resolve_index_path
 from rvc.lib.algorithm.synthesizers import Synthesizer
 from rvc.configs.config import inference_config
 from rvc.infer.wrapper import ONNXRVC
@@ -214,14 +214,7 @@ class VoiceConverter:
             self.load_hubert(embedder_model, embedder_model_custom)
             self.last_embedder_model = embedder_model
 
-        file_index = (
-            index_path.strip()
-            .strip('"')
-            .strip("\n")
-            .strip('"')
-            .strip()
-            .replace("trained", "added")
-        )
+        file_index = resolve_index_path(index_path)
 
         if self.tgt_sr != resample_sr >= 16000:
             self.tgt_sr = resample_sr
