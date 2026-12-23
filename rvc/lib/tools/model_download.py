@@ -186,14 +186,14 @@ def handle_extraction_process():
             extract_folder_path = os.path.join(
                 get_logs_dir(), os.path.normpath(model_name)
             )
-            success = extract(zipfile_path, extract_folder_path)
-            clean_extracted_files(extract_folder_path, model_name)
-
-            if success:
-                print(f"Model {model_name} downloaded!")
-            else:
+            if not extract(zipfile_path, extract_folder_path):
+                # Every zip in this folder is extracted on each download, so a
+                # broken one left here would make all later downloads fail too.
+                os.remove(zipfile_path)
                 print(f"Error downloading {model_name}")
                 return "Error"
+            clean_extracted_files(extract_folder_path, model_name)
+            print(f"Model {model_name} downloaded!")
     if not extract_folder_path:
         print("Zip file was not found.")
         return "Error"
