@@ -87,7 +87,11 @@ def tts_tab():
     )
     hstts_voice_source = gr.Radio(
         label=i18n("Native Voice Source"),
-        choices=[(i18n("Default Voices"), "default"), (i18n("Custom Model"), "custom")],
+        choices=[
+            (i18n("Default Voices"), "default"),
+            (i18n("Custom Model (Trained)"), "custom"),
+            (i18n("One-Shot (Reference Audio)"), "oneshot"),
+        ],
         value="default",
         visible=False,
     )
@@ -165,14 +169,29 @@ def tts_tab():
             value=random.choice(short_names),
         )
         with gr.Column(visible=False) as native_inputs:
-            hstts_model = gr.File(
-                label=i18n("HSTTS Checkpoint"),
-                file_types=[".zip", ".pth"],
+            hstts_ref_audio = gr.Audio(
+                label=i18n("Reference Audio (3–10 s target voice)"),
                 type="filepath",
+                editable=False,
+                visible=False,
             )
             with gr.Row():
                 hstts_language = gr.Dropdown(label=i18n("Native TTS Language"), interactive=True)
                 hstts_speaker = gr.Dropdown(label=i18n("Native Speaker"), interactive=True)
+            hstts_steps = gr.Slider(
+                minimum=4,
+                maximum=32,
+                step=1,
+                value=12,
+                label=i18n("Sampling Steps"),
+                info=i18n("Higher values sharpen pronunciation and prosody (12–16 recommended)."),
+                interactive=True,
+            )
+            hstts_model = gr.File(
+                label=i18n("HSTTS Checkpoint (optional — defaults to HSTTS-Base-48k_v5_31M)"),
+                file_types=[".pth"],
+                type="filepath",
+            )
             native_status = gr.Markdown(visible=False)
             native_options = gr.State({})
         tts_rate = gr.Slider(
@@ -454,11 +473,20 @@ def tts_tab():
 
     def update_route(route, voice_source):
         native = route == "hsvc-native"
+        oneshot = native and voice_source == "oneshot"
         edge = gr.update(visible=not native)
         voice_model = gr.update(visible=not native or voice_source == "custom")
         native_only = gr.update(visible=native)
         return (
-            voice_model, edge, native_only, native_only, edge, edge, edge,
+            voice_model,
+            edge,
+            native_only,
+            native_only,
+            gr.update(visible=oneshot),
+            gr.update(visible=native and not oneshot),
+            edge,
+            edge,
+            edge,
             gr.update(interactive=not native),
         )
 
@@ -481,6 +509,8 @@ def tts_tab():
         if needs_voice:
             options = {**options, "speakers": [], "default_speakers": {}}
             message = i18n("Choose your fine-tuned HSVC checkpoint under Voice Model.")
+        elif voice_source == "oneshot":
+            message = i18n("Upload or record a 3–10 s voice clip above to clone its timbre and prosody.")
         if (
             options["hsvc_decoder"] != previous.get("hsvc_decoder")
             or options["tts_model"] != previous.get("tts_model")
@@ -500,6 +530,8 @@ def tts_tab():
         tts_voice,
         hstts_voice_source,
         native_inputs,
+        hstts_ref_audio,
+        hstts_speaker,
         conversion_settings,
         output_rvc_path,
         export_format,
@@ -548,16 +580,18 @@ def tts_tab():
             return message, None
         try:
             gr.Info(i18n("Starting text-to-speech..."))
-            mode, native_model, language, speaker, voice_source = args[-5:]
+            mode, native_model, language, speaker, voice_source, ref_audio, steps = args[-7:]
             result = run_tts_script(
-                *args[:-7],
-                hsvc_auto_gain=args[-7],
-                hsvc_clarity=args[-6],
+                *args[:-9],
+                hsvc_auto_gain=args[-9],
+                hsvc_clarity=args[-8],
                 tts_mode=mode,
                 hstts_model=native_model,
                 hstts_language=language,
                 hstts_speaker=speaker,
                 hstts_voice_source=voice_source,
+                hstts_ref_audio=ref_audio,
+                hstts_steps=int(steps or 12),
             )
             gr.Info(result[0])
             return result
@@ -708,6 +742,8 @@ def tts_tab():
             hstts_language,
             hstts_speaker,
             hstts_voice_source,
+            hstts_ref_audio,
+            hstts_steps,
         ],
         outputs=[vc_output1, vc_output2],
     )

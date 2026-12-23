@@ -14,7 +14,7 @@ def main():
         [
             "infer",
             "--embedder",
-            "models/embedders/contentvec",
+            "auto",
             "--rmvpe-path",
             "models/predictors/rmvpe.pt",
             *sys.argv[1:],

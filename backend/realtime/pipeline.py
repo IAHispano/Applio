@@ -108,6 +108,7 @@ class RealtimeVoiceConverter:
 
             if is_hsvc_checkpoint(self.cpt):
                 engine = require_hsvc()
+                self.checkpoint_embedder = self.cpt.get("embedder_model")
                 self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
@@ -120,7 +121,7 @@ class RealtimeVoiceConverter:
                 self.text_enc_hidden_dim = 768
                 self.cpt = None
                 print(
-                    f"[Realtime Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz) model."
+                    f"[Realtime Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz, embedder={self.checkpoint_embedder or 'contentvec'}) model."
                 )
                 return
 
@@ -945,14 +946,21 @@ def create_pipeline(
     # device: str = "cuda",
     sid: int = 0,
     device: str = None,
+    hsvc_ref_audio: str = None,
+    hsvc_ref_encoder: str = None,
 ):
     """
     Initialize real-time voice conversion pipeline.
     """
+    ref_audio = str(hsvc_ref_audio).strip() if hsvc_ref_audio else ""
+    if ref_audio and not model_path:
+        from backend.architectures.hsvc.tts import resolve_hsvc_v5_base
+
+        model_path = str(resolve_hsvc_v5_base())
 
     vc = RealtimeVoiceConverter(model_path, device=device)
-    if getattr(vc, "architecture", "rvc") == "hsvc" and isinstance(getattr(vc, "cpt", None), dict):
-        expected_embedder = vc.cpt.get("embedder_model")
+    if getattr(vc, "architecture", "rvc") == "hsvc":
+        expected_embedder = getattr(vc, "checkpoint_embedder", None)
         _known_embedders = {
             "contentvec",
             "spin",
@@ -971,6 +979,23 @@ def create_pipeline(
                 f"(overriding selected '{embedder_model}')."
             )
             embedder_model = expected_embedder
+        if ref_audio:
+            import soundfile as sf
+            from hsvc.vc.speaker_encoder import HSVCReferenceEncoder
+            from backend.architectures.hsvc.tts import resolve_hsvc_ref_encoder
+
+            ref_enc_path = resolve_hsvc_ref_encoder(hsvc_ref_encoder)
+            ref_encoder = HSVCReferenceEncoder.from_package(
+                str(ref_enc_path), device=vc.config.device
+            )
+            ref_wav, ref_sr = sf.read(ref_audio, dtype="float32", always_2d=True)
+            ref_wav = ref_wav.mean(axis=1)
+            with torch.inference_mode():
+                ref_global, ref_proto = ref_encoder.encode_audio(ref_wav, ref_sr)
+                vc.net_g.inject_reference_timbre(ref_global, ref_proto, sid=int(sid))
+            print(
+                f"[HSVC Realtime One-Shot] Injected timbre from '{os.path.basename(ref_audio)}' into slot sid={sid}."
+            )
     index = IndexWrapper(
         (index_path or "")
         .strip()

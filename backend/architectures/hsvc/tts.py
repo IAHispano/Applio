@@ -1,54 +1,61 @@
-"""Resolve native text-to-speech checkpoints and import the preview bundle."""
+"""Resolve HSVC V5 native TTS and one-shot reference encoder checkpoints."""
 
-import hashlib
-import shutil
-import tempfile
-from pathlib import Path, PurePosixPath
-from zipfile import BadZipFile, ZipFile
-
-PREVIEW_FILENAME = "hstts-v3-en-es-preview1.pth"
-PREVIEW_SIZE = 122636363
-PREVIEW_SHA256 = "0368381db41e626d6cf0633ba42612f8aaa7ad6da449306002fa2d9ca98f1429"
+from pathlib import Path
 
 
-def resolve_hstts_model(path=None):
+def resolve_hstts_model(path=None) -> Path:
+    """Return an explicit HSTTS .pth checkpoint, or auto-download HSTTS-Base-48k_v5_31M."""
     if not path:
+        local = Path("models/pretraineds/hsvc/HSTTS-Base-48k_v5_31M.pth")
+        if local.is_file() and local.stat().st_size > 0:
+            return local.resolve()
         from hsvc.hub import download_tts_base
 
         return download_tts_base()
 
     source = Path(path).expanduser().resolve()
     if not source.is_file():
-        raise FileNotFoundError(f"HSTTS checkpoint or preview bundle not found: {source}")
-    if source.suffix.lower() == ".pth":
+        raise FileNotFoundError(f"HSTTS checkpoint not found: {source}")
+    if source.suffix.lower() != ".pth":
+        raise ValueError("Select a valid HSTTS .pth checkpoint.")
+    return source
+
+
+def resolve_hsvc_v5_base(path=None) -> Path:
+    """Return an explicit HSVC generator .pth checkpoint, or auto-download HSVC-Base-48k_v5_21M."""
+    if path:
+        source = Path(path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(f"HSVC checkpoint not found: {source}")
         return source
-    if source.suffix.lower() != ".zip":
-        raise ValueError("Select an HSTTS .pth checkpoint or the official preview ZIP.")
 
-    from hsvc.hub import get_cache_dir
+    local = Path("models/pretraineds/hsvc/HSVC-Base-48k_v5_21M.pth")
+    if local.is_file() and local.stat().st_size > 0:
+        return local.resolve()
 
-    checkpoint = get_cache_dir() / "tts" / PREVIEW_FILENAME
-    checkpoint.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with ZipFile(source) as bundle:
-            members = [
-                entry for entry in bundle.infolist()
-                if not entry.is_dir() and PurePosixPath(entry.filename).name == PREVIEW_FILENAME
-            ]
-            if len(members) != 1 or members[0].file_size != PREVIEW_SIZE:
-                raise ValueError("The ZIP does not contain the official HSTTS v3 preview checkpoint.")
-            with tempfile.TemporaryDirectory(dir=checkpoint.parent) as temp_dir:
-                staged = Path(temp_dir) / PREVIEW_FILENAME
-                with bundle.open(members[0]) as src, staged.open("wb") as dst:
-                    shutil.copyfileobj(src, dst)
-                with staged.open("rb") as stream:
-                    digest = hashlib.file_digest(stream, "sha256").hexdigest()
-                if digest != PREVIEW_SHA256:
-                    raise ValueError("HSTTS preview checksum failed. Download the bundle again.")
-                staged.replace(checkpoint)
-    except BadZipFile as error:
-        raise ValueError("The HSTTS preview ZIP is invalid.") from error
-    return checkpoint
+    from hsvc.hub import download_pretrained
+
+    return Path(download_pretrained("v5")).resolve()
+
+
+def resolve_hsvc_ref_encoder(path=None) -> Path:
+    """Return an explicit HSVCReferenceEncoder .pth, or auto-download the V5 one-shot encoder."""
+    if path:
+        source = Path(path).expanduser().resolve()
+        if not source.is_file():
+            raise FileNotFoundError(f"HSVC reference encoder not found: {source}")
+        return source
+
+    for candidate in (
+        Path("models/pretraineds/hsvc/HSVC-Base-48k_v5_21M_ref_encoder.pth"),
+        Path("models/pretraineds/hsvc/HSVC-Base-48k_v5_21M_ref_encoder_fp16.pth"),
+    ):
+        if candidate.is_file() and candidate.stat().st_size > 0:
+            return candidate.resolve()
+
+    from hsvc.hub import download_pretrained
+
+    return Path(download_pretrained("v5-ref-encoder")).resolve()
 
 
 def native_tts_options(path=None, decoder=None):

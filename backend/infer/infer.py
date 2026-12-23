@@ -170,6 +170,8 @@ class VoiceConverter:
         expected_architecture: str = None,
         hsvc_auto_gain: bool = True,
         hsvc_clarity: bool = True,
+        hsvc_ref_audio: str = None,
+        hsvc_ref_encoder: str = None,
         **kwargs,
     ):
         """
@@ -197,9 +199,17 @@ class VoiceConverter:
             sid (int, optional): Speaker ID. Default is 0.
             **kwargs: Additional keyword arguments.
         """
+        ref_audio = str(hsvc_ref_audio).strip() if hsvc_ref_audio else ""
+        if ref_audio and not os.path.isfile(ref_audio):
+            raise FileNotFoundError(f"HSVC one-shot reference audio not found: {ref_audio}")
         if not model_path:
-            print("No model path provided. Aborting conversion.")
-            return
+            if ref_audio:
+                from backend.architectures.hsvc.tts import resolve_hsvc_v5_base
+
+                model_path = str(resolve_hsvc_v5_base())
+            else:
+                print("No model path provided. Aborting conversion.")
+                return
 
         self.get_vc(model_path, sid, inference_engine, onnx_precision)
         architecture = "HSVC" if self.vocoder == "HSVC" else "RVC"
@@ -208,6 +218,11 @@ class VoiceConverter:
             raise ValueError(
                 f"This route expects a {expected_architecture} voice model. "
                 f"The selected checkpoint uses {architecture}."
+            )
+        if ref_audio and self.vocoder != "HSVC":
+            self.cleanup_model()
+            raise ValueError(
+                "One-shot reference audio is only supported by HSVC V5 voice models."
             )
 
         start_time = time.time()
@@ -270,6 +285,22 @@ class VoiceConverter:
                 print(
                     f"[Warning] Speaker ID {sid} refers to an uninitialized speaker slot "
                     f"(trained speakers: 0..{len(self.speaker_map) - 1})."
+                )
+            if ref_audio:
+                from hsvc.vc.speaker_encoder import HSVCReferenceEncoder
+                from backend.architectures.hsvc.tts import resolve_hsvc_ref_encoder
+
+                ref_enc_path = resolve_hsvc_ref_encoder(hsvc_ref_encoder)
+                ref_encoder = HSVCReferenceEncoder.from_package(
+                    str(ref_enc_path), device=self.config.device
+                )
+                ref_wav, ref_sr = sf.read(ref_audio, dtype="float32", always_2d=True)
+                ref_wav = ref_wav.mean(axis=1)
+                with torch.inference_mode():
+                    ref_global, ref_proto = ref_encoder.encode_audio(ref_wav, ref_sr)
+                    self.net_g.inject_reference_timbre(ref_global, ref_proto, sid=int(sid))
+                print(
+                    f"[HSVC One-Shot] Injected timbre from '{os.path.basename(ref_audio)}' into slot sid={sid}."
                 )
 
         if not self.hubert_model or embedder_model != self.last_embedder_model:
@@ -681,8 +712,10 @@ if __name__ == "__main__":
         "--input-folder", "--audio-input-paths", dest="input_folder", default=None
     )
     parser.add_argument("--output-folder", dest="output_folder", default=None)
-    parser.add_argument("--pth-path", "--model-path", dest="model_path", required=True)
+    parser.add_argument("--pth-path", "--model-path", dest="model_path", default="")
     parser.add_argument("--index-path", default="")
+    parser.add_argument("--hsvc-ref-audio", default=None)
+    parser.add_argument("--hsvc-ref-encoder", default=None)
     parser.add_argument("--inference-engine", choices=("torch", "onnx"), default=None)
     parser.add_argument(
         "--onnx-precision", choices=("auto", "float32", "float16"), default="auto"

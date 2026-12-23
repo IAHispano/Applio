@@ -66,6 +66,8 @@ pretraineds_hsvc_list = [
         [
             "HSVC-Base-48k_v5_21M.pth",
             "HSVC-Base-48k_v5_21M_d.pth",
+            "HSVC-Base-48k_v5_21M_ref_encoder.pth",
+            "HSTTS-Base-48k_v5_31M.pth",
         ],
     ),
 ]

@@ -139,6 +139,8 @@ def _base_infer_kwargs(
     noise_gate_db=-100.0,
     hsvc_auto_gain=True,
     hsvc_clarity=True,
+    hsvc_ref_audio=None,
+    hsvc_ref_encoder=None,
 ):
     return {
         "model_path": pth_path,
@@ -167,6 +169,8 @@ def _base_infer_kwargs(
         "noise_gate_db": noise_gate_db,
         "hsvc_auto_gain": hsvc_auto_gain,
         "hsvc_clarity": hsvc_clarity,
+        "hsvc_ref_audio": hsvc_ref_audio,
+        "hsvc_ref_encoder": hsvc_ref_encoder,
     }
 
 
@@ -199,6 +203,8 @@ def run_infer_script(
     noise_gate_db: float = -100.0,
     hsvc_auto_gain: bool = True,
     hsvc_clarity: bool = True,
+    hsvc_ref_audio: str = None,
+    hsvc_ref_encoder: str = None,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -227,6 +233,8 @@ def run_infer_script(
         noise_gate_db=noise_gate_db,
         hsvc_auto_gain=hsvc_auto_gain,
         hsvc_clarity=hsvc_clarity,
+        hsvc_ref_audio=hsvc_ref_audio,
+        hsvc_ref_encoder=hsvc_ref_encoder,
     )
     kwargs["audio_input_path"] = input_path
     kwargs["audio_output_path"] = output_path
@@ -266,6 +274,8 @@ def run_batch_infer_script(
     noise_gate_db: float = -100.0,
     hsvc_auto_gain: bool = True,
     hsvc_clarity: bool = True,
+    hsvc_ref_audio: str = None,
+    hsvc_ref_encoder: str = None,
 ):
     kwargs = _base_infer_kwargs(
         pitch=pitch,
@@ -294,6 +304,8 @@ def run_batch_infer_script(
         noise_gate_db=noise_gate_db,
         hsvc_auto_gain=hsvc_auto_gain,
         hsvc_clarity=hsvc_clarity,
+        hsvc_ref_audio=hsvc_ref_audio,
+        hsvc_ref_encoder=hsvc_ref_encoder,
     )
     kwargs["audio_input_paths"] = input_folder
     kwargs["audio_output_path"] = output_folder
@@ -337,6 +349,9 @@ def run_tts_script(
     hstts_speaker: str = None,
     hstts_decoder: str = None,
     hstts_voice_source: str = "default",
+    hstts_ref_audio: str = None,
+    hstts_ref_encoder: str = None,
+    hstts_steps: int = 12,
     hsvc_auto_gain: bool = True,
     hsvc_clarity: bool = True,
 ):
@@ -347,12 +362,28 @@ def run_tts_script(
 
     if tts_mode == "hsvc-native":
         from backend.architectures.hsvc import require_hsvc
-        from backend.architectures.hsvc.tts import resolve_hstts_model
+        from backend.architectures.hsvc.tts import (
+            resolve_hstts_model,
+            resolve_hsvc_ref_encoder,
+            resolve_hsvc_v5_base,
+        )
 
-        if hstts_voice_source == "custom":
+        voice_source = str(hstts_voice_source or "default").strip().lower()
+        if voice_source not in ("default", "custom", "oneshot"):
+            raise ValueError(f"Unknown native HSVC voice source: {hstts_voice_source}")
+
+        ref_audio = str(hstts_ref_audio).strip() if hstts_ref_audio else ""
+        if voice_source == "custom":
             if not pth_path or not Path(pth_path).expanduser().is_file():
                 raise ValueError("Choose your fine-tuned HSVC checkpoint under Voice Model.")
             hstts_decoder = str(Path(pth_path).expanduser())
+        elif voice_source == "oneshot":
+            if not ref_audio or not Path(ref_audio).expanduser().is_file():
+                raise ValueError("Upload a 3–10 s reference audio clip for One-Shot TTS.")
+            ref_audio = str(Path(ref_audio).expanduser().resolve())
+            if not hstts_decoder and pth_path and Path(pth_path).expanduser().is_file():
+                hstts_decoder = str(Path(pth_path).expanduser())
+
         if Path(output_tts_path).suffix.lower() != ".wav":
             raise ValueError("Native HSVC text-to-speech exports a .wav file.")
         text = (
@@ -366,6 +397,7 @@ def run_tts_script(
         checkpoint = resolve_hstts_model(hstts_model)
         output = Path(output_tts_path).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
+        steps_val = max(1, int(hstts_steps or 12))
         cmd = [
             python,
             "-m",
@@ -376,17 +408,28 @@ def run_tts_script(
             "--lang",
             hstts_language or "en",
             "--steps",
-            "6",
+            str(steps_val),
             "--pitch",
             str(pitch),
             "--length-scale",
             str(2 ** (-tts_rate / 100)),
             f"--text={text}",
         ]
-        if hstts_speaker and hstts_speaker.strip():
-            cmd.extend(["--speaker", hstts_speaker.strip()])
-        if hstts_decoder and hstts_decoder.strip():
-            cmd.extend(["--hsvc-model", hstts_decoder.strip()])
+        if voice_source == "oneshot":
+            ref_enc_path = resolve_hsvc_ref_encoder(hstts_ref_encoder)
+            cmd.extend(["--ref-audio", ref_audio, "--ref-encoder", str(ref_enc_path)])
+            if not hstts_decoder:
+                hstts_decoder = str(resolve_hsvc_v5_base())
+            local_rmvpe = os.path.join(current_script_directory, "models", "predictors", "rmvpe.pt")
+            if os.path.isfile(local_rmvpe):
+                cmd.extend(["--rmvpe-path", local_rmvpe])
+            local_spin = os.path.join(current_script_directory, "models", "embedders", "spin-v2")
+            if os.path.isfile(os.path.join(local_spin, "pytorch_model.bin")):
+                cmd.extend(["--embedder", local_spin])
+        elif hstts_speaker and str(hstts_speaker).strip():
+            cmd.extend(["--speaker", str(hstts_speaker).strip()])
+        if hstts_decoder and str(hstts_decoder).strip():
+            cmd.extend(["--hsvc-model", str(hstts_decoder).strip()])
         with TemporaryDirectory(dir=output.parent) as temp_dir:
             staged = Path(temp_dir) / "speech.wav"
             result = run_quiet(
@@ -1197,10 +1240,22 @@ def cli(ctx):
     "--output-path", required=True, help="Full path to the output audio file."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the HSVC or RVC model file (.pth)."
+    "--pth-path",
+    default="",
+    help="Full path to the HSVC or RVC model file (.pth). Optional when --hsvc-ref-audio is set (auto-uses HSVC V5 base).",
 )
 @click.option(
-    "--index-path", required=True, help="Full path to the index file (.index)."
+    "--index-path", default="", help="Full path to the index file (.index)."
+)
+@click.option(
+    "--hsvc-ref-audio",
+    default=None,
+    help="Optional 3–10 s reference audio clip for HSVC V5 One-Shot / vocal-color conversion.",
+)
+@click.option(
+    "--hsvc-ref-encoder",
+    default=None,
+    help="Optional path to HSVCReferenceEncoder .pth (auto-downloads V5 ref encoder by default).",
 )
 @_infer_opts
 @_formant_opts
@@ -1218,10 +1273,22 @@ def infer(**kwargs):
     "--output-folder", required=True, help="Folder for saving output audio files."
 )
 @click.option(
-    "--pth-path", required=True, help="Full path to the HSVC or RVC model file (.pth)."
+    "--pth-path",
+    default="",
+    help="Full path to the HSVC or RVC model file (.pth). Optional when --hsvc-ref-audio is set.",
 )
 @click.option(
-    "--index-path", required=True, help="Full path to the index file (.index)."
+    "--index-path", default="", help="Full path to the index file (.index)."
+)
+@click.option(
+    "--hsvc-ref-audio",
+    default=None,
+    help="Optional 3–10 s reference audio clip for HSVC V5 One-Shot batch conversion.",
+)
+@click.option(
+    "--hsvc-ref-encoder",
+    default=None,
+    help="Optional path to HSVCReferenceEncoder .pth (auto-downloads V5 ref encoder by default).",
 )
 @_infer_opts
 @_formant_opts
@@ -1240,11 +1307,33 @@ def batch_infer(**kwargs):
 )
 @click.option(
     "--hstts-model",
-    help="Native HSTTS checkpoint or official preview ZIP. Downloads the official base by default.",
+    help="Native HSTTS .pth checkpoint. Downloads HSTTS-Base-48k_v5_31M by default.",
 )
 @click.option("--hstts-language", default="en", help="Language for native HSVC synthesis.")
 @click.option("--hstts-speaker", help="Native HSVC speaker name or ID.")
 @click.option("--hstts-decoder", help="Optional compatible HSVC voice checkpoint or variant.")
+@click.option(
+    "--hstts-voice-source",
+    type=click.Choice(["default", "custom", "oneshot"]),
+    default="default",
+    help="Native HSVC TTS mode: built-in voices, custom fine-tuned HSVC model, or one-shot reference audio.",
+)
+@click.option(
+    "--hstts-ref-audio",
+    default=None,
+    help="3–10 s reference audio clip for Native HSVC One-Shot TTS.",
+)
+@click.option(
+    "--hstts-ref-encoder",
+    default=None,
+    help="Optional path to HSVCReferenceEncoder .pth for One-Shot TTS.",
+)
+@click.option(
+    "--hstts-steps",
+    type=click.IntRange(1, 64),
+    default=12,
+    help="OT-CFM sampling steps for Native HSVC TTS (default: 12).",
+)
 @click.option("--tts-file", default="", help="File with text to be synthesized.")
 @click.option("--tts-text", default="", help="Text to be synthesized.")
 @click.option(

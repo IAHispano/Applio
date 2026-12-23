@@ -597,69 +597,112 @@ def inference_tab():
                 1,
                 "Voice Model",
                 i18n,
-                description="Select the voice model and index file used for conversion.",
+                description="Select a trained voice model or use HSVC V5 One-Shot with a short reference clip.",
             )
-            with gr.Row(elem_id="applio-model-selectors"):
-                with gr.Column(scale=1, min_width=240):
-                    model_file = gr.Dropdown(
-                        label=i18n("Voice Model"),
-                        info=i18n("Select the voice model to use for the conversion."),
-                        choices=path_choices(
-                            sorted(get_files("model"), key=extract_model_and_epoch)
-                        ),
-                        value=default_weight,
-                        interactive=True,
-                        allow_custom_value=True,
-                    )
-                with gr.Column(scale=1, min_width=240):
-                    index_file = gr.Dropdown(
-                        label=i18n("Index File"),
-                        info=i18n("Select the index file to use for the conversion."),
-                        choices=path_choices(sorted(get_files("index"))),
-                        value=match_index(default_weight),
-                        interactive=True,
-                        allow_custom_value=True,
-                    )
-            filter_box_inf = gr.Textbox(
-                label=i18n("Filter"),
-                info=i18n("Path must contain:"),
-                placeholder=i18n("Type to filter..."),
+            vc_voice_mode = gr.Radio(
+                label=i18n("Voice Mode"),
+                choices=[
+                    (i18n("Trained Model"), "trained"),
+                    (i18n("HSVC V5 One-Shot (Reference Audio)"), "oneshot"),
+                ],
+                value="trained",
                 interactive=True,
-                scale=0,
-                visible=load_config_filter(),
             )
-            filter_box_inf.blur(
-                fn=filter_dropdowns,
-                inputs=[filter_box_inf],
-                outputs=[model_file, index_file],
-            )
-            trigger.change(
-                fn=update_filter_visibility,
-                inputs=[trigger],
-                outputs=[filter_box_inf, model_file, index_file],
-                show_progress=False,
-            )
-            with gr.Row(elem_id="applio-model-actions"):
-                unload_button = gr.Button(
-                    i18n("Unload Voice"), size="sm", min_width=100
+            with gr.Column(visible=False) as oneshot_box:
+                hsvc_ref_audio = gr.Audio(
+                    label=i18n("Target Voice Reference (3–10 s audio)"),
+                    type="filepath",
+                    editable=False,
                 )
-                refresh_button = gr.Button(
-                    i18n("Refresh models and indexes"), size="sm", min_width=100
-                )
-
-                unload_button.click(
-                    fn=lambda: (
-                        {"value": "", "__type__": "update"},
-                        {"value": "", "__type__": "update"},
+                oneshot_use_custom_model = gr.Checkbox(
+                    label=i18n(
+                        "Apply to selected HSVC model (vocal-color transfer; unchecked uses HSVC V5 Base zero-shot)"
                     ),
-                    inputs=[],
+                    value=False,
+                    interactive=True,
+                )
+            with gr.Column(visible=True) as trained_model_box:
+                with gr.Row(elem_id="applio-model-selectors"):
+                    with gr.Column(scale=1, min_width=240):
+                        model_file = gr.Dropdown(
+                            label=i18n("Voice Model"),
+                            info=i18n("Select the voice model to use for the conversion."),
+                            choices=path_choices(
+                                sorted(get_files("model"), key=extract_model_and_epoch)
+                            ),
+                            value=default_weight,
+                            interactive=True,
+                            allow_custom_value=True,
+                        )
+                    with gr.Column(scale=1, min_width=240):
+                        index_file = gr.Dropdown(
+                            label=i18n("Index File"),
+                            info=i18n("Select the index file to use for the conversion."),
+                            choices=path_choices(sorted(get_files("index"))),
+                            value=match_index(default_weight),
+                            interactive=True,
+                            allow_custom_value=True,
+                        )
+                filter_box_inf = gr.Textbox(
+                    label=i18n("Filter"),
+                    info=i18n("Path must contain:"),
+                    placeholder=i18n("Type to filter..."),
+                    interactive=True,
+                    scale=0,
+                    visible=load_config_filter(),
+                )
+                filter_box_inf.blur(
+                    fn=filter_dropdowns,
+                    inputs=[filter_box_inf],
                     outputs=[model_file, index_file],
                 )
-                model_file.select(
-                    fn=lambda model_file_value: match_index(model_file_value),
-                    inputs=[model_file],
-                    outputs=[index_file],
+                trigger.change(
+                    fn=update_filter_visibility,
+                    inputs=[trigger],
+                    outputs=[filter_box_inf, model_file, index_file],
+                    show_progress=False,
                 )
+                with gr.Row(elem_id="applio-model-actions"):
+                    unload_button = gr.Button(
+                        i18n("Unload Voice"), size="sm", min_width=100
+                    )
+                    refresh_button = gr.Button(
+                        i18n("Refresh models and indexes"), size="sm", min_width=100
+                    )
+
+                    unload_button.click(
+                        fn=lambda: (
+                            {"value": "", "__type__": "update"},
+                            {"value": "", "__type__": "update"},
+                        ),
+                        inputs=[],
+                        outputs=[model_file, index_file],
+                    )
+                    model_file.select(
+                        fn=lambda model_file_value: match_index(model_file_value),
+                        inputs=[model_file],
+                        outputs=[index_file],
+                    )
+
+            def _toggle_vc_voice_mode(mode, use_custom):
+                is_oneshot = mode == "oneshot"
+                return (
+                    gr.update(visible=is_oneshot),
+                    gr.update(visible=(not is_oneshot) or bool(use_custom)),
+                )
+
+            vc_voice_mode.change(
+                fn=_toggle_vc_voice_mode,
+                inputs=[vc_voice_mode, oneshot_use_custom_model],
+                outputs=[oneshot_box, trained_model_box],
+                show_progress=False,
+            )
+            oneshot_use_custom_model.change(
+                fn=_toggle_vc_voice_mode,
+                inputs=[vc_voice_mode, oneshot_use_custom_model],
+                outputs=[oneshot_box, trained_model_box],
+                show_progress=False,
+            )
         with gr.Column(scale=0, min_width=0, elem_classes="applio-card"):
             step_header(
                 2,
@@ -1077,8 +1120,22 @@ def inference_tab():
                         "hsvc_auto_gain",
                         "hsvc_clarity",
                     )
+                    mode, ref_audio, use_custom = args[-3:]
+                    base_args = list(args[:-3])
                     count = len(keys)
-                    return convert(*args[:-count], **dict(zip(keys, args[-count:])))
+                    kw = dict(zip(keys, base_args[-count:]))
+                    positional = base_args[:-count]
+                    if mode == "oneshot":
+                        if not ref_audio:
+                            raise ValueError(
+                                "Upload or record a 3–10 s reference audio clip for HSVC V5 One-Shot."
+                            )
+                        kw["hsvc_ref_audio"] = ref_audio
+                        if not use_custom:
+                            # Positional layout: pitch, index_rate, rms, protect, f0, src, dst, pth_path (7), index_path (8), ...
+                            positional[7] = ""
+                            positional[8] = ""
+                    return convert(*positional, **kw)
 
                 def enforce_terms(terms_accepted, *args):
                     if not terms_accepted:
@@ -1090,6 +1147,9 @@ def inference_tab():
                         result = run_conversion(run_infer_script, args)
                         gr.Info(result[0])
                         return result
+                    except (ValueError, FileNotFoundError) as error:
+                        gr.Warning(str(error))
+                        return str(error), None
                     except Exception:
                         traceback.print_exc()
                         gr.Warning(
@@ -1111,6 +1171,9 @@ def inference_tab():
                         return message
                     try:
                         return run_conversion(run_batch_infer_script, args)
+                    except (ValueError, FileNotFoundError) as error:
+                        gr.Warning(str(error))
+                        return str(error)
                     except Exception:
                         traceback.print_exc()
                         return i18n(
@@ -1703,6 +1766,9 @@ def inference_tab():
             noise_gate_db,
             hsvc_auto_gain,
             hsvc_clarity,
+            vc_voice_mode,
+            hsvc_ref_audio,
+            oneshot_use_custom_model,
         ],
         outputs=[vc_output1, vc_output2],
     )
@@ -1740,6 +1806,9 @@ def inference_tab():
             noise_gate_db_batch,
             hsvc_auto_gain_batch,
             hsvc_clarity_batch,
+            vc_voice_mode,
+            hsvc_ref_audio,
+            oneshot_use_custom_model,
         ],
         outputs=[vc_output3],
     ).then(
