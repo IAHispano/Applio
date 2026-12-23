@@ -194,6 +194,26 @@ def load_audio_infer(
     return np.array(audio).flatten()
 
 
+def _added_index_path(path):
+    folder, name = os.path.split(path)
+    return os.path.join(folder, name.replace("trained_", "added_", 1))
+
+
+def is_trained_index(path):
+    """Tell if this is the empty trained_*.index older versions saved next to added_*.index."""
+    name = os.path.basename(path)
+    # A model can be called "trained_..." too, so the prefix alone is not enough.
+    return name.startswith("trained_IVF") or (
+        name.startswith("trained_") and os.path.isfile(_added_index_path(path))
+    )
+
+
+def resolve_index_path(path):
+    """Clean an index path and swap an empty trained_*.index for its added_ twin."""
+    path = (path or "").strip().strip('"').strip("\n").strip('"').strip()
+    return _added_index_path(path) if is_trained_index(path) else path
+
+
 def format_title(title):
     formatted_title = unicodedata.normalize("NFC", title)
     formatted_title = re.sub(r"[\u2500-\u257F]+", "", formatted_title)

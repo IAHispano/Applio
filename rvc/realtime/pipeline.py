@@ -22,7 +22,11 @@ from rvc.configs.config import inference_config
 from rvc.infer.pipeline import Autotune
 from rvc.lib.algorithm.synthesizers import Synthesizer
 from rvc.lib.predictors.f0 import FCPE, RMVPE, SWIFT
-from rvc.lib.utils import load_embedding, HubertModelWithFinalProj
+from rvc.lib.utils import (
+    load_embedding,
+    HubertModelWithFinalProj,
+    resolve_index_path,
+)
 from rvc.realtime.precision import enable_experimental_tf32
 from rvc.infer.wrapper import ONNXRVC
 
@@ -748,13 +752,7 @@ def create_pipeline(
 
     vc = RealtimeVoiceConverter(model_path, device=device)
     index = IndexWrapper(
-        (index_path or "")
-        .strip()
-        .strip('"')
-        .strip("\n")
-        .strip('"')
-        .strip()
-        .replace("trained", "added"),
+        resolve_index_path(index_path),
         device=vc.config.device,
         dtype=vc.dtype,
     )
