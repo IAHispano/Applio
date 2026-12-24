@@ -242,6 +242,27 @@ def process_audio_wrapper(args):
     )
 
 
+def remove_old_outputs(exp_dir, files):
+    """
+    Remove the slices and features of an earlier run. Slice names start at 0_0_0
+    on every run and extraction skips existing files, so the new audio would be
+    trained with the pitch and features of the old one.
+    """
+    dataset = {os.path.normcase(os.path.realpath(path)) for path, _, _ in files}
+    for folder in ("sliced_audios", "extracted", "f0", "f0_voiced"):
+        folder_path = os.path.join(exp_dir, folder)
+        if not os.path.isdir(folder_path):
+            continue
+        for name in os.listdir(folder_path):
+            path = os.path.join(folder_path, name)
+            # The dataset itself can be a folder of slices, never delete that
+            if (
+                os.path.isfile(path)
+                and os.path.normcase(os.path.realpath(path)) not in dataset
+            ):
+                os.remove(path)
+
+
 def preprocess_training_set(
     input_root: str,
     sr: int,
@@ -284,6 +305,7 @@ def preprocess_training_set(
             f"No audio files found in the dataset path: '{input_root}'. Please check that the path is correct and contains valid audio files."
         )
         sys.exit(1)
+    remove_old_outputs(exp_dir, files)
     audio_length = []
     with tqdm(total=len(files)) as pbar:
         with concurrent.futures.ProcessPoolExecutor(
