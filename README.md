@@ -32,9 +32,6 @@
   <a href="https://colab.research.google.com/github/iahispano/applio/blob/main/assets/Applio_NoUI.ipynb" target="_blank">🔎 Google Colab (No UI)</a>
 </p>
 
-> [!NOTE]  
-> Applio will no longer receive frequent updates. Going forward, development will focus mainly on security patches, dependency updates, and occasional feature improvements. This is because the project is already stable and mature with limited room for further improvements.
-
 ## Introduction
 
 Applio is a powerful voice conversion tool focused on simplicity, quality, and performance. Whether you're an artist, developer, or researcher, Applio offers a straightforward platform for high-quality voice transformations. Its flexible design allows for customization through plugins and configurations, catering to a wide range of projects.
@@ -57,15 +54,6 @@ By using the official version of Applio, you accept full responsibility for comp
 
 ## Getting Started
 
-### 1. Installation
-
-Run the installation script based on your operating system:
-
-- **Windows:** Double-click `run-install.bat`.
-- **Linux/macOS:** Execute `run-install.sh`.
-
-### 2. Running Applio
-
 Start Applio using:
 
 - **Windows:** Double-click `run-applio.bat`.
@@ -78,21 +66,7 @@ the latest release while preserving models, logs, audio, presets and settings.
 Older builds can add the updater once by extracting `ApplioUpdater.zip` from
 the GitHub release assets into their existing folder.
 
-### 3. Optional: TensorBoard Monitoring
-
-To monitor training or visualize data:
-
-- **Windows:** Run `run-tensorboard.bat`.
-- **Linux/macOS:** Run `run-tensorboard.sh`.
-
 For more detailed instructions, visit the [documentation](https://docs.applio.org).
-
-## References
-
-Applio is made possible thanks to these projects and their references:
-
-- [gradio-screen-recorder](https://huggingface.co/spaces/gstaff/gradio-screen-recorder) by gstaff
-- [rvc-cli](https://github.com/blaisewf/rvc-cli) by blaisewf
 
 ### Contributors
 
