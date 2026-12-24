@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rvc.train.extract.preparing_files import generate_filelist
+from backend.train.extract.preparing_files import generate_filelist
 
 
 class GenerateFilelistEncodingTest(unittest.TestCase):

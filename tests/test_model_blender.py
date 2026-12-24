@@ -7,7 +7,7 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rvc.train.process.model_blender import model_blender
+from backend.train.process.model_blender import model_blender
 
 
 class ModelBlenderResultTest(unittest.TestCase):

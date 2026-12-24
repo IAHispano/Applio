@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 for _name in ("torchcrepe", "faiss", "librosa", "torchaudio"):
     sys.modules.setdefault(_name, mock.MagicMock())
 
-from rvc.realtime.pipeline import Realtime_Pipeline
+from backend.realtime.pipeline import Realtime_Pipeline
 
 
 class CudaGraphOnnxDecoderTest(unittest.TestCase):
