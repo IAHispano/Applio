@@ -11,6 +11,7 @@ import torch
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
+from backend.lib.utils import is_trained_index
 from backend.realtime.callbacks import AudioCallbacks
 from backend.realtime.audio import list_audio_device, resolve_sample_rate
 from backend.realtime.core import AUDIO_SAMPLE_RATE
@@ -70,7 +71,6 @@ def get_files(type="model"):
     is_model = type == "model"
     exts = (".pth", ".onnx") if is_model else (".index",)
     exclude_prefixes = ("G_", "D_") if is_model else ()
-    exclude_substr = None if is_model else "trained"
 
     best = {}
     order = 0
@@ -81,10 +81,10 @@ def get_files(type="model"):
                 continue
             if any(file.startswith(p) for p in exclude_prefixes):
                 continue
-            if exclude_substr and exclude_substr in file:
+            full = os.path.join(root, file)
+            if not is_model and is_trained_index(full):
                 continue
 
-            full = os.path.join(root, file)
             real = os.path.realpath(full)
             score = alias_score(full, is_model)
 

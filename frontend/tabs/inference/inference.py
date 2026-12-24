@@ -12,7 +12,7 @@ import torch
 from frontend.i18n.i18n import I18nAuto
 from frontend.ui.app_shell import step_header
 from core import run_batch_infer_script, run_infer_script
-from backend.lib.utils import format_title
+from backend.lib.utils import format_title, is_trained_index
 from frontend.tabs.settings.sections.filter import get_filter_trigger, load_config_filter
 from frontend.tabs.settings.sections.restart import stop_infer
 
@@ -91,8 +91,6 @@ def get_files(type="model"):
     is_model = type == "model"
     exts = (".pth", ".onnx") if is_model else (".index",)
     exclude_prefixes = ("G_", "D_") if is_model else ()
-    exclude_substr = None if is_model else "trained"
-
     best = {}
     order = 0
 
@@ -108,10 +106,10 @@ def get_files(type="model"):
                 continue
             if any(file.startswith(p) for p in exclude_prefixes):
                 continue
-            if exclude_substr and exclude_substr in file:
+            full = os.path.join(root, file)
+            if not is_model and is_trained_index(full):
                 continue
 
-            full = os.path.join(root, file)
             real = os.path.realpath(full)
             score = alias_score(full, is_model)
 

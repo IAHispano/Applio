@@ -19,7 +19,7 @@ sys.path.append(now_dir)
 
 import backend.lib.zluda  # sets MIOPEN_FIND_MODE on AMD; must land before the first conv
 from backend.infer.pipeline import Pipeline as VC
-from backend.lib.utils import load_audio_infer, load_embedding
+from backend.lib.utils import load_audio_infer, load_embedding, resolve_index_path
 from backend.architectures.rvc.synthesizers import Synthesizer
 from backend.configs.config import inference_config
 from backend.infer.wrapper import ONNXRVC
@@ -307,14 +307,7 @@ class VoiceConverter:
             self.load_hubert(embedder_model, embedder_model_custom)
             self.last_embedder_model = embedder_model
 
-        file_index = (
-            index_path.strip()
-            .strip('"')
-            .strip("\n")
-            .strip('"')
-            .strip()
-            .replace("trained", "added")
-        )
+        file_index = resolve_index_path(index_path)
 
         audio_opt = self.vc.pipeline(
             model=self.hubert_model,

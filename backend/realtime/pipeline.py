@@ -22,7 +22,11 @@ from backend.configs.config import inference_config
 from backend.infer.pipeline import Autotune
 from backend.architectures.rvc.synthesizers import Synthesizer
 from backend.lib.predictors.f0 import FCPE, RMVPE, SWIFT
-from backend.lib.utils import load_embedding, HubertModelWithFinalProj
+from backend.lib.utils import (
+    load_embedding,
+    HubertModelWithFinalProj,
+    resolve_index_path,
+)
 from backend.realtime.precision import enable_experimental_tf32
 from backend.infer.wrapper import ONNXRVC
 
@@ -908,7 +912,7 @@ class Realtime_Pipeline:
             output = torch.clip(output, -1.0, 1.0)
             return_length = args[5] if len(args) > 5 else kwargs["return_length"]
             volume = args[7] if len(args) > 7 else kwargs.get("volume_envelope", 1)
-            return self._finish_audio(output, audio, return_length, volume, None, None)
+            return self._finish_audio(output, audio, return_length, volume, None)
         return output
 
     def _retrieve_speaker_embeddings(
@@ -997,13 +1001,7 @@ def create_pipeline(
                 f"[HSVC Realtime One-Shot] Injected timbre from '{os.path.basename(ref_audio)}' into slot sid={sid}."
             )
     index = IndexWrapper(
-        (index_path or "")
-        .strip()
-        .strip('"')
-        .strip("\n")
-        .strip('"')
-        .strip()
-        .replace("trained", "added"),
+        resolve_index_path(index_path),
         device=vc.config.device,
         dtype=vc.dtype,
     )

@@ -35,7 +35,7 @@ def model_blender(name, path1, path2, ratio):
             print(
                 f"Sample rate of {path1} {sr1} does not match the sample rate of {path2} {sr2}."
             )
-            return "The sample rates of the two models are not the same."
+            return "The sample rates of the two models are not the same.", None
 
         cfg = ckpt1["config"]
         cfg_f0 = ckpt1["f0"]
@@ -54,7 +54,10 @@ def model_blender(name, path1, path2, ratio):
             ckpt2 = ckpt2["weight"]
 
         if sorted(list(ckpt1.keys())) != sorted(list(ckpt2.keys())):
-            return "Fail to merge the models. The model architectures are not the same."
+            return (
+                "Fail to merge the models. The model architectures are not the same.",
+                None,
+            )
 
         opt = OrderedDict()
         opt["weight"] = {}
@@ -94,5 +97,6 @@ def model_blender(name, path1, path2, ratio):
         print(message)
         return message, os.path.join(get_logs_dir(), f"{name}.pth")
     except Exception as error:
-        print(f"An error occurred blending the models: {error}")
-        return error
+        message = f"An error occurred blending the models: {error}"
+        print(message)
+        return message, None

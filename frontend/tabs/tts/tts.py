@@ -36,7 +36,17 @@ with open(
 ) as file:
     tts_voices_data = json.load(file)
 
-short_names = [voice.get("ShortName", "") for voice in tts_voices_data]
+
+def tts_voice_label(voice: dict) -> str:
+    friendly = voice.get("FriendlyName") or ""
+    if " - " in friendly:
+        microsoft, language = friendly.rsplit(" - ", 1)
+        return f"{language} — {microsoft}"
+    return voice.get("ShortName", "")
+
+
+voice_choices = [(tts_voice_label(v), v.get("ShortName", "")) for v in tts_voices_data]
+short_names = [v.get("ShortName", "") for v in tts_voices_data]
 
 
 LANGUAGE_NAMES = {
@@ -161,13 +171,15 @@ def tts_tab():
         i18n,
         description="Pick a TTS voice, speed and enter text or upload a file.",
     ):
-        tts_voice = gr.Dropdown(
-            label=i18n("TTS Voices"),
-            info=i18n("Select the TTS voice to use for the conversion."),
-            choices=short_names,
-            interactive=True,
-            value=random.choice(short_names),
-        )
+        with gr.Column(scale=1, min_width=0):
+            tts_voice = gr.Dropdown(
+                label=i18n("TTS Voices"),
+                info=i18n("Select the TTS voice to use for the conversion."),
+                choices=voice_choices,
+                interactive=True,
+                value=random.choice(short_names),
+                elem_classes="applio-tts-voice",
+            )
         with gr.Column(visible=False) as native_inputs:
             hstts_ref_audio = gr.Audio(
                 label=i18n("Reference Audio (3–10 s target voice)"),

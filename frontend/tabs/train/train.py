@@ -17,7 +17,7 @@ from core import (
     run_train_script,
 )
 from backend.configs.config import get_gpu_info, get_number_of_gpus, max_vram_gpu
-from backend.lib.utils import format_title
+from backend.lib.utils import format_title, is_trained_index
 from frontend.tabs.settings.sections.restart import stop_train
 
 i18n = I18nAuto()
@@ -283,7 +283,8 @@ def get_index_list():
         os.path.relpath(os.path.join(dirpath, filename), now_dir)
         for dirpath, _, filenames in os.walk(models_path)
         for filename in filenames
-        if filename.endswith(".index") and "trained" not in filename
+        if filename.endswith(".index")
+        and not is_trained_index(os.path.join(dirpath, filename))
     ]
 
 
