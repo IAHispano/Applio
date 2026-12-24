@@ -21,6 +21,8 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/IAHispano/Applio-Plugins" target="_blank">🛒 Plugins</a>
+  •
   <a href="https://huggingface.co/IAHispano/Applio/tree/main/Compiled" target="_blank">📦 Compiled</a>
   •
   <a href="https://applio.org/playground" target="_blank">🎮 Playground</a>
@@ -33,8 +35,6 @@
 ## Introduction
 
 Applio is a powerful voice conversion tool focused on simplicity, quality, and performance. Whether you're an artist, developer, or researcher, Applio offers a straightforward platform for high-quality voice transformations. Its flexible design allows for customization through plugins and configurations, catering to a wide range of projects.
-
-> **New — HSVC v4.1 (48 kHz Harmonic-Spectral Voice Conversion):** This branch includes Applio's next-generation **HSVC** architecture alongside classic RVC v2 — select `Architecture → HSVC` in the Train tab (checkpoints auto-detect in Inference and Realtime). See [`backend/architectures/hsvc/README.md`](./backend/architectures/hsvc/README.md) for pretrained details, CLI usage, and matched RVC v2 benchmarks (`8×` faster offline, `10.1 ms` 80 ms streaming, `−240 dBFS` silence floor, lower EN/ES WER).
 
 ## Terms of Use and Commercial Usage
 
@@ -54,22 +54,10 @@ By using the official version of Applio, you accept full responsibility for comp
 
 ## Getting Started
 
-### 1. Installation
-
-Run the installation script based on your operating system:
-
-- **Windows:** Double-click `run-applio.bat` and choose **Install**.
-- **Linux/macOS:** Run `./run-applio.sh install`.
-
-### 2. Running Applio
-
 Start Applio using:
 
-- **Windows:** Double-click `run-applio.bat` and press Enter.
-- **Linux/macOS:** Run `./run-applio.sh` (or `./run-applio.sh run`).
-
-The same launcher also offers **Tensorboard** (and **Update** on Windows).
-Docker and Make files live in `docker/` (`docker compose -f docker/docker-compose.yaml up`).
+- **Windows:** Double-click `run-applio.bat`.
+- **Linux/macOS:** Run `run-applio.sh`.
 
 This launches the Gradio interface in your default browser.
 
@@ -77,13 +65,6 @@ For compiled Windows releases, close Applio and run `run-updater.bat` to install
 the latest release while preserving models, logs, audio, presets and settings.
 Older builds can add the updater once by extracting `ApplioUpdater.zip` from
 the GitHub release assets into their existing folder.
-
-### 3. Optional: TensorBoard Monitoring
-
-To monitor training or visualize data:
-
-- **Windows:** Run `run-applio.bat` and choose **Tensorboard**.
-- **Linux/macOS:** Run `./run-applio.sh tensorboard`.
 
 For more detailed instructions, visit the [documentation](https://docs.applio.org).
 
