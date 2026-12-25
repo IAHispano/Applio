@@ -142,6 +142,25 @@ def inspect_checkpoint(path: str) -> dict:
     if embedder == "None":
         embedder = "contentvec"
 
+    embedded_index = "None"
+    raw_idx = d.get("feature_index")
+    if isinstance(raw_idx, dict):
+        vec = (
+            raw_idx.get("vectors_int8")
+            if "vectors_int8" in raw_idx
+            else raw_idx.get("vectors_fp16")
+        )
+        if isinstance(vec, torch.Tensor) and vec.ndim == 2:
+            quant = "INT8" if "vectors_int8" in raw_idx else "FP16"
+            nbytes = sum(
+                v.numel() * v.element_size()
+                for v in raw_idx.values()
+                if isinstance(v, torch.Tensor)
+            )
+            embedded_index = (
+                f"{int(vec.shape[0]):,} {quant} · {nbytes / (1024 * 1024):.2f} MB"
+            )
+
     meta = {
         "model_name": model_name,
         "author": (
@@ -173,5 +192,6 @@ def inspect_checkpoint(path: str) -> dict:
             else _g("speakers_id", "0")
         ),
         "architecture": "HSVC" if is_hsvc else "RVC",
+        "embedded_index": embedded_index,
     }
     return meta

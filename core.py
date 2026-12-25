@@ -841,11 +841,12 @@ def run_train_script(
             command.append("--cleanup")
         if cache_data_in_gpu:
             command.append("--cache-data-in-gpu")
+        if str(index_algorithm or "").strip().lower() == "skip":
+            command.append("--no-embed-index")
 
         result = run_quiet(command)
         if result.returncode != 0:
             return f"HSVC training failed for model {model_name}. Please check the console logs for more details."
-        run_index_script(model_name, index_algorithm)
         if shutdown_check:
             os_name, shutdown_datetime = shutdown_after_training()
             append_data_shutdown_log(
