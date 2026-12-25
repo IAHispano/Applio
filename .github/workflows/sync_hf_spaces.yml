@@ -12,7 +12,7 @@ on:
       spaces:
         description: Space-separated Hugging Face Space IDs
         required: false
-        default: "IAHispano/Applio blaise-tk/Applio"
+        default: "IAHispano/Applio"
         type: string
 
 concurrency:
@@ -41,7 +41,7 @@ jobs:
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           SYNC_TAG: ${{ inputs.tag || github.event.release.tag_name || '' }}
-          SYNC_SPACES: ${{ inputs.spaces || 'IAHispano/Applio blaise-tk/Applio' }}
+          SYNC_SPACES: ${{ inputs.spaces || 'IAHispano/Applio' }}
         run: |
           args=(--spaces ${SYNC_SPACES})
           if [ -n "${SYNC_TAG}" ]; then

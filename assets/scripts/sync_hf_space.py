@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync Applio to Hugging Face Spaces (IAHispano/Applio & blaise-tk/Applio).
+"""Sync Applio to the official Hugging Face Space (IAHispano/Applio).
 
 Builds a clean Space deployment bundle directly from the repository checkout,
 automatically deriving Linux/Python-3.12 Space dependencies and Gradio SDK
@@ -9,7 +9,7 @@ releases never drift.
 Usage:
     HF_TOKEN=... python assets/scripts/sync_hf_space.py
     python assets/scripts/sync_hf_space.py --dry-run --keep-staging /tmp/space_check
-    HF_TOKEN=... python assets/scripts/sync_hf_space.py --tag 3.7.0 --spaces IAHispano/Applio blaise-tk/Applio
+    HF_TOKEN=... python assets/scripts/sync_hf_space.py --tag 3.7.0 --spaces IAHispano/Applio
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-DEFAULT_SPACES = ("IAHispano/Applio", "blaise-tk/Applio")
+DEFAULT_SPACES = ("IAHispano/Applio",)
 PYTHON_VERSION = "3.12"
 
 # Packages unnecessary or incompatible on headless Linux HF Spaces
@@ -432,7 +432,7 @@ def main() -> int:
         "--spaces",
         nargs="+",
         default=list(DEFAULT_SPACES),
-        help="Target Hugging Face Space repo IDs (default: IAHispano/Applio blaise-tk/Applio)",
+        help="Target Hugging Face Space repo IDs (default: IAHispano/Applio)",
     )
     parser.add_argument("--tag", default=None, help="Release version/tag label for commit message and README")
     parser.add_argument("--token", default=None, help="Hugging Face write token (defaults to HF_TOKEN env var)")
