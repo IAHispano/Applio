@@ -10,7 +10,7 @@ scipy==1.18.0; python_version >= "3.12"
 soundfile==0.14.0
 stftpitchshift==2.0
 soxr==1.1.0
-hsvc[train,faiss,tts]>=5.0.1,<6.0.0
+hsvc[train,faiss,tts]>=5.1.0,<6.0.0
 
 torch==2.11.0
 torchaudio==2.11.0

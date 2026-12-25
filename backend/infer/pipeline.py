@@ -374,6 +374,7 @@ class Pipeline:
         audio_fullband=None,
         hsvc_controls=None,
         hsvc_state=None,
+        embedded_index=None,
     ):
         """
         Performs voice conversion on a given audio segment.
@@ -407,12 +408,17 @@ class Pipeline:
             )
             # make a copy for pitch guidance and protection
             feats0 = feats.clone() if pitch_guidance else None
+            has_retrieval = bool(index) or (
+                embedded_index is not None and index_rate > 0
+            )
             if (
                 index
             ):  # set by parent function, only true if index is available, loaded, and index rate > 0
                 feats = self._retrieve_speaker_embeddings(
                     feats, index, big_npy, index_rate
                 )
+            elif embedded_index is not None and index_rate > 0:
+                feats = embedded_index.retrieve_torch(feats, index_rate)
             # feature upsampling (HSVC uses linear interpolation to exact frame count to avoid 20ms staircase & chunk-seam truncation)
             is_hsvc = self.is_hsvc
             if is_hsvc:
@@ -484,8 +490,8 @@ class Pipeline:
                         f0_in, vuv_conf, energy_db, hf_energy_db
                     )
 
-                # Protect low-energy unvoiced pauses/noise from FAISS consonant hallucinations
-                if index and feats0 is not None:
+                # Protect low-energy unvoiced pauses/noise from retrieval consonant hallucinations
+                if has_retrieval and feats0 is not None:
                     unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
                     keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
                     feats = (feats * keep_mask + feats0 * (1.0 - keep_mask)).to(feats0.dtype)
@@ -597,6 +603,7 @@ class Pipeline:
         proposed_pitch_threshold,
         audio_fullband=None,
         hsvc_clarity=True,
+        embedded_index=None,
     ):
         """
         The main pipeline function for performing voice conversion.
@@ -630,6 +637,9 @@ class Pipeline:
                 index = big_npy = None
         else:
             index = big_npy = None
+        active_embedded_index = (
+            embedded_index if (index is None and index_rate > 0) else None
+        )
         is_hsvc = self.is_hsvc
         audio = signal.filtfilt(bh, ah, audio)
         audio_pad = np.pad(audio, (self.window // 2, self.window // 2), mode="reflect")
@@ -867,6 +877,7 @@ class Pipeline:
                     audio_fullband=chunk_fullband,
                     hsvc_controls=chunk_ctrls,
                     hsvc_state=chunk_state,
+                    embedded_index=active_embedded_index,
                 )
             else:
                 chunk_wav = self.voice_conversion(
@@ -884,6 +895,7 @@ class Pipeline:
                     audio_fullband=chunk_fullband,
                     hsvc_controls=chunk_ctrls,
                     hsvc_state=chunk_state,
+                    embedded_index=active_embedded_index,
                 )
             end_trim = self.t_pad_tgt - xfade
             audio_opt.append(chunk_wav[self.t_pad_tgt : len(chunk_wav) - end_trim])
@@ -916,6 +928,7 @@ class Pipeline:
                 audio_fullband=tail_fullband,
                 hsvc_controls=tail_ctrls,
                 hsvc_state=tail_state,
+                embedded_index=active_embedded_index,
             )
         else:
             tail_wav = self.voice_conversion(
@@ -933,6 +946,7 @@ class Pipeline:
                 audio_fullband=tail_fullband,
                 hsvc_controls=tail_ctrls,
                 hsvc_state=tail_state,
+                embedded_index=active_embedded_index,
             )
         audio_opt.append(tail_wav[self.t_pad_tgt : -self.t_pad_tgt])
         if xfade > 0 and len(audio_opt) > 1:

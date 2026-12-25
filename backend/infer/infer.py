@@ -93,6 +93,7 @@ class VoiceConverter:
         self.loaded_model_key = None
         self.model_path = None
         self.model_checksum = None
+        self.embedded_index = None
         self.onnx_decoder = False
         self._onnx_request = None
         self._onnx_precision = None
@@ -328,6 +329,7 @@ class VoiceConverter:
             proposed_pitch_threshold=proposed_pitch_threshold,
             audio_fullband=audio_fullband,
             hsvc_clarity=hsvc_clarity,
+            embedded_index=self.embedded_index,
         )
 
         out_sr = self.tgt_sr
@@ -536,6 +538,7 @@ class VoiceConverter:
                 "text_enc_hidden_dim",
                 "model_path",
                 "model_checksum",
+                "embedded_index",
                 "onnx_decoder",
             ):
                 setattr(self, name, getattr(replacement, name))
@@ -551,6 +554,7 @@ class VoiceConverter:
         self.hubert_model = self.net_g = self.n_spk = self.speaker_map = self.vc = None
         self.tgt_sr = self.cpt = None
         self.loaded_model = self.loaded_model_key = self.last_embedder_model = None
+        self.embedded_index = None
         self.onnx_decoder = False
         self.model_path = self.model_checksum = None
         self._onnx_request = self._onnx_precision = None
@@ -615,15 +619,39 @@ class VoiceConverter:
                 self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
+                extract_idx = getattr(engine, "extract_embedded_index", None)
+                self.embedded_index = (
+                    extract_idx(self.cpt, device=self.config.device)
+                    if isinstance(self.cpt.get("feature_index"), dict)
+                    and callable(extract_idx)
+                    else None
+                )
                 self.tgt_sr = self.net_g.config.sample_rate
                 self.use_f0 = 1
                 self.version = "v2"
                 self.vocoder = "HSVC"
                 self.text_enc_hidden_dim = 768
+                idx_note = ""
+                if self.embedded_index is not None:
+                    info = self.embedded_index.summary()
+                    idx_note = f", embedded_index={info['num_vectors']} {info['quant'].upper()} ({info['size_mb']:.2f} MB)"
                 print(
-                    f"[Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz) model with {len(self.speaker_map)} speaker(s)."
+                    f"[Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz) model with {len(self.speaker_map)} speaker(s){idx_note}."
                 )
                 return
+
+            self.embedded_index = None
+            if isinstance(self.cpt, dict) and isinstance(
+                self.cpt.get("feature_index"), dict
+            ):
+                try:
+                    from hsvc.vc.index import extract_embedded_index
+
+                    self.embedded_index = extract_embedded_index(
+                        self.cpt, device=self.config.device
+                    )
+                except Exception:
+                    self.embedded_index = None
 
             self.tgt_sr = self.cpt["config"][-1]
             self.cpt["config"][-3] = self.cpt["weight"]["emb_g.weight"].shape[0]

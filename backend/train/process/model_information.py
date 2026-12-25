@@ -103,6 +103,27 @@ def model_information(path):
 
     creation_date_str = prettify_date(creation_date) if creation_date else "None"
 
+    embedded_index_line = ""
+    raw_idx = model_data.get("feature_index")
+    if isinstance(raw_idx, dict):
+        vec = (
+            raw_idx.get("vectors_int8")
+            if "vectors_int8" in raw_idx
+            else raw_idx.get("vectors_fp16")
+        )
+        if isinstance(vec, torch.Tensor) and vec.ndim == 2:
+            quant = "INT8" if "vectors_int8" in raw_idx else "FP16"
+            nbytes = sum(
+                v.numel() * v.element_size()
+                for v in raw_idx.values()
+                if isinstance(v, torch.Tensor)
+            )
+            src_frames = int(raw_idx.get("num_source_frames", vec.shape[0]))
+            embedded_index_line = (
+                f"Embedded Index: {int(vec.shape[0]):,} {quant} centroids "
+                f"({nbytes / (1024 * 1024):.2f} MB, src_frames={src_frames:,})\n"
+            )
+
     return (
         f"Model Name: {model_name}\n"
         f"Model Creator: {model_author}\n"
@@ -115,6 +136,7 @@ def model_information(path):
         f"Creation Date: {creation_date_str}\n"
         f"Embedder Model: {embedder_model}\n"
         f"Max Speakers ID: {speakers_id}\n"
+        f"{embedded_index_line}"
         f"Hash: {model_hash}\n"
     )
 

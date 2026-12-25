@@ -54,6 +54,7 @@ class RealtimeVoiceConverter:
         self.dtype = torch.float32  # torch.float16 if config.is_half else torch.float32
         self.decoder_fp16 = False
         self.onnx_decoder = False
+        self.embedded_index = None
         self.architecture = "rvc"
         # load weights and setup model network.
         self.load_model(weight_root)
@@ -117,6 +118,13 @@ class RealtimeVoiceConverter:
                 self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
                     self.cpt, device=self.config.device
                 )
+                extract_idx = getattr(engine, "extract_embedded_index", None)
+                self.embedded_index = (
+                    extract_idx(self.cpt, device=self.config.device)
+                    if isinstance(self.cpt.get("feature_index"), dict)
+                    and callable(extract_idx)
+                    else None
+                )
                 self.net_g = self.net_g.to(self.dtype).to(self.config.device).eval()
                 self.tgt_sr = self.net_g.config.sample_rate
                 self.use_f0 = 1
@@ -125,10 +133,27 @@ class RealtimeVoiceConverter:
                 self.architecture = "hsvc"
                 self.text_enc_hidden_dim = 768
                 self.cpt = None
+                idx_note = ""
+                if self.embedded_index is not None:
+                    info = self.embedded_index.summary()
+                    idx_note = f", embedded_index={info['num_vectors']} {info['quant'].upper()} ({info['size_mb']:.2f} MB)"
                 print(
-                    f"[Realtime Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz, embedder={self.checkpoint_embedder or 'contentvec'}) model."
+                    f"[Realtime Auto-Detect] Loaded HSVC ({self.tgt_sr} Hz, embedder={self.checkpoint_embedder or 'contentvec'}{idx_note}) model."
                 )
                 return
+
+            self.embedded_index = None
+            if isinstance(self.cpt, dict) and isinstance(
+                self.cpt.get("feature_index"), dict
+            ):
+                try:
+                    from hsvc.vc.index import extract_embedded_index
+
+                    self.embedded_index = extract_embedded_index(
+                        self.cpt, device=self.config.device
+                    )
+                except Exception:
+                    self.embedded_index = None
 
             self.tgt_sr = self.cpt["config"][-1]
             self.cpt["config"][-3] = self.cpt["weight"]["emb_g.weight"].shape[0]
@@ -585,22 +610,40 @@ class Realtime_Pipeline:
                 else feats
             )
 
+            is_hsvc = getattr(self.vc, "architecture", "rvc") == "hsvc"
+            embedded_index = getattr(self.vc, "embedded_index", None)
+            use_external_index = bool(
+                self.index and self.big_tsr is not None and index_rate > 0
+            )
+            use_embedded_index = (
+                (not use_external_index)
+                and (embedded_index is not None)
+                and (index_rate > 0)
+            )
+            has_retrieval = use_external_index or use_embedded_index
+
             feats = torch.cat((feats, feats[:, -1:, :]), 1)
-            # make a copy for pitch guidance and protection
-            feats0 = feats.detach().clone() if self.use_f0 and protect < 0.5 else None
+            # make a copy for pitch guidance, protection, and HSVC pause protection
+            feats0 = (
+                feats.detach().clone()
+                if self.use_f0 and (protect < 0.5 or (is_hsvc and has_retrieval))
+                else None
+            )
 
             try:
-                if (
-                    self.index and self.big_tsr is not None and index_rate > 0
-                ):  # set by parent function, only true if index is available, loaded, and index rate > 0
+                if use_external_index:
                     feats = self._retrieve_speaker_embeddings(
                         skip_head, feats, self.index, self.big_tsr, index_rate
+                    )
+                elif use_embedded_index:
+                    skip_offset = skip_head // 2
+                    feats[0][skip_offset:] = embedded_index.retrieve_torch(
+                        feats[0][skip_offset:], index_rate
                     )
             except AssertionError:
                 print("The index file structure is incompatible with the model.")
                 self.index = self.big_tsr = None
-
-            is_hsvc = getattr(self.vc, "architecture", "rvc") == "hsvc"
+                has_retrieval = False
 
             # feature upsampling (HSVC uses linear interpolation to avoid 20ms staircase artifacts)
             if is_hsvc:
@@ -685,7 +728,7 @@ class Realtime_Pipeline:
                     calibrate_quiet=False,
                     active_peak_db=self._hsvc_peak_db,
                 )
-                if self.index and self.big_tsr is not None and index_rate > 0 and feats0 is not None:
+                if has_retrieval and feats0 is not None:
                     unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
                     keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
                     feats = (feats.float() * keep_mask + feats0.float() * (1.0 - keep_mask)).to(feats.dtype)
@@ -903,6 +946,7 @@ class Realtime_Pipeline:
             id(self.hubert_model),
             id(self.f0_model),
             id(self.big_tsr),
+            id(getattr(self.vc, "embedded_index", None)),
             id(self.torch_sid),
             self.vc.decoder_fp16,
             self.embedder_fp16,

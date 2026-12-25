@@ -713,4 +713,97 @@ def test_realtime_hotswap_updates_hsvc_flag_and_resets_state():
     assert reset_called == [True]
 
 
+def test_hsvc_embedded_index_offline_realtime_and_model_info():
+    """Offline Pipeline, RealtimeVoiceConverter, and model_information support native embedded indices."""
+    from types import SimpleNamespace
+
+    from backend.infer.infer import VoiceConverter
+    from backend.infer.pipeline import Pipeline
+    from backend.realtime.pipeline import RealtimeVoiceConverter
+    from backend.train.process.model_information import model_information
+    from hsvc import EmbeddedFeatureIndex
+
+    rng = np.random.default_rng(11)
+    target_proto = np.ones((64, 768), dtype=np.float32) * 3.0 + rng.standard_normal((64, 768)).astype(np.float32) * 0.05
+    emb_idx = EmbeddedFeatureIndex.from_features(target_proto, max_vectors=16, quant="int8", iters=6, device="cpu")
+
+    cfg = HSVCConfig(
+        sample_rate=48000,
+        content_dim=768,
+        bottleneck_dim=32,
+        hidden_dim=32,
+        spk_dim=32,
+        num_protos=4,
+        n_enc_layers=1,
+        n_dec_1d_layers=1,
+        n_spec_2d_layers=1,
+        spec_2d_channels=16,
+        erb_2d_bins=16,
+        n_erb_bands=16,
+        num_speakers=4,
+    )
+    gen = HSVCGenerator(cfg).eval()
+
+    with tempfile.TemporaryDirectory() as td:
+        ckpt = os.path.join(td, "embedded_hsvc.pth")
+        gen.export_package(
+            ckpt,
+            speaker_map={"voice": 0},
+            fp16=True,
+            feature_index=emb_idx.to_dict(),
+        )
+
+        # 1. model_information reports embedded index
+        info_txt = model_information(ckpt)
+        assert "Embedded Index: 16 INT8 centroids" in info_txt
+
+        # 2. Offline VoiceConverter loads embedded index automatically
+        vc_cfg = SimpleNamespace(
+            device="cpu",
+            gpu_name=None,
+            is_half=False,
+            x_pad=1,
+            x_query=1,
+            x_center=2,
+            x_max=2,
+        )
+        vc = VoiceConverter(config=vc_cfg)
+        vc.get_vc(ckpt, sid=0)
+        assert vc.embedded_index is not None
+        assert vc.embedded_index.ntotal == 16
+
+        # 3. Offline Pipeline applies embedded retrieval when file_index="" and index_rate > 0
+        seen_feats = []
+        orig_fwd = vc.net_g.forward
+
+        def spy_fwd(content, *args, **kwargs):
+            seen_feats.append(content.detach().clone())
+            return orig_fwd(content, *args, **kwargs)
+
+        vc.net_g.forward = spy_fwd
+        pipe = Pipeline(48000, vc_cfg, is_hsvc=True)
+        dummy_hubert = lambda x: {"last_hidden_state": torch.zeros((1, max(1, x.shape[1] // 320), 768))}
+        audio_16k = (np.sin(2 * np.pi * 220 * np.arange(16000) / 16000.0) * 0.2).astype(np.float32)
+        pitch = torch.full((1, 100), 100, dtype=torch.long)
+        pitchf = torch.full((1, 100), 220.0, dtype=torch.float32)
+
+        pipe.voice_conversion(
+            dummy_hubert, vc.net_g, torch.tensor([0]), audio_16k, pitch, pitchf,
+            None, None, 0.0, "v2", 0.5, embedded_index=vc.embedded_index,
+        )
+        pipe.voice_conversion(
+            dummy_hubert, vc.net_g, torch.tensor([0]), audio_16k, pitch, pitchf,
+            None, None, 0.75, "v2", 0.5, embedded_index=vc.embedded_index,
+        )
+        assert len(seen_feats) == 2
+        assert float(seen_feats[0].abs().mean()) < 1e-6
+        assert float(seen_feats[1].mean()) > 1.5
+
+        # 4. RealtimeVoiceConverter extracts embedded index on load
+        rt_vc = RealtimeVoiceConverter(ckpt, device="cpu")
+        assert rt_vc.embedded_index is not None
+        assert rt_vc.embedded_index.ntotal == 16
+
+
+
 

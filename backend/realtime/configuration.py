@@ -123,7 +123,12 @@ def apply_config_update(instance, current, message):
         if retrieval_enabled and data is None:
             raise ValueError("Could not load index file")
     sid = candidate.get("sid", pipeline.sid)
-    if not isinstance(sid, int) or not 0 <= sid < voice.net_g.emb_g.num_embeddings:
+    max_speakers = (
+        int(voice.net_g.config.num_speakers)
+        if getattr(voice, "architecture", "rvc") == "hsvc"
+        else voice.net_g.emb_g.num_embeddings
+    )
+    if not isinstance(sid, int) or not 0 <= sid < max_speakers:
         raise ValueError("Invalid speaker ID")
     speaker = (
         torch.tensor([sid], device=pipeline.device, dtype=torch.int64)
