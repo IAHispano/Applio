@@ -142,7 +142,7 @@ def _gains(source, target, controls, bands, low, center):
     # Retain the converted vowel's timbre. Limit its correction to 20%
     # of the unvoiced adjustment, even on a strong note.
     mix = active * upcoming * (1 - 0.8 * voiced) * _level_weight(level, -24)
-    detail = np.clip(0.95 * contrast, -10, 5) * mix[:, None]
+    detail = np.clip(0.95 * contrast, -8, 6) * mix[:, None]
     detail = gaussian_filter1d(detail, 0.85, axis=0)[center]
     gain_db = (bands.T @ detail.T).T
 
@@ -156,10 +156,9 @@ def _gains(source, target, controls, bands, low, center):
     body = _level_weight(level, -21)
     onset = upcoming * body * _level_weight(ref_level, -26)
     gain_db -= (dip * active * onset)[center, None]
-    # Subdue sustained noise leading into a vowel, keeping the initial
-    # consonant distinct from the air that follows it.
+    # Subdue sustained low/mid-band noise leading into a vowel while keeping >4.1 kHz sibilants crisp.
     burst = _release(ref_level, level) * unvoiced * upcoming * active
-    gain_db -= (unvoiced * onset)[center, None] * (2.5 + 6.5 * low)
+    gain_db -= (unvoiced * onset)[center, None] * (6.5 * low)
     gain_db += burst[center, None] * 6 * low
     entry = _vowel_entry(ref_level, level, voiced, unvoiced)
     gain_db += (entry * active * onset)[center, None] * (1 + 0.25 * (1 - low))
