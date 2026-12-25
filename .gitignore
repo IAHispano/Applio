@@ -20,10 +20,11 @@ assets/datasets
 assets/config.json
 
 logs
-rvc/models
+models
 env*/
 .env*/
 venv*/
 .venv*/
 .applio-update/
+tests/benchmark/results/
 

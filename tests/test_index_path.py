@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rvc.lib.utils import is_trained_index, resolve_index_path
+from backend.lib.utils import is_trained_index, resolve_index_path
 
 
 class IndexPathTest(unittest.TestCase):

@@ -22,7 +22,7 @@ class FailedDownloadTest(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-        from rvc.lib.tools import model_download
+        from backend.lib.tools import model_download
 
         self.module = model_download
         zips_path = mock.patch.object(model_download, "zips_path", self.zips)

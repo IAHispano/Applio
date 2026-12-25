@@ -3,7 +3,7 @@ setlocal
 title Applio
 
 if not exist env (
-    echo Please run 'run-install.bat' first to set up the environment.
+    echo Please run 'run-applio.bat' and choose Install first to set up the environment.
     pause
     exit /b 1
 )

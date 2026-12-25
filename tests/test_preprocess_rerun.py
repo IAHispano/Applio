@@ -8,7 +8,7 @@ from scipy.io import wavfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from rvc.train.preprocess.preprocess import preprocess_training_set
+from backend.train.preprocess.preprocess import preprocess_training_set
 
 SAMPLE_RATE = 40000
 

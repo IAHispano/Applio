@@ -2,7 +2,7 @@ import numpy as np
 import torch
 import librosa
 import soundfile as sf
-from rvc.lib.predictors.f0 import RMVPE
+from backend.lib.predictors.f0 import RMVPE
 from transformers import HubertModel
 
 
@@ -35,13 +35,13 @@ print("f0", f0.shape)
 f0c = cf0(f0)
 print("f0c", f0c.shape)
 
-cv_path = r"rvc\models\embedders\contentvec"
+cv_path = r"models\embedders\contentvec"
 cv_model = HubertModel.from_pretrained(cv_path)
 
-spin_path = r"rvc\models\embedders\spin"
+spin_path = r"models\embedders\spin"
 spin_model = HubertModel.from_pretrained(spin_path)
 
-spin2_path = r"rvc\models\embedders\spin-v2"
+spin2_path = r"models\embedders\spin-v2"
 spin2_model = HubertModel.from_pretrained(spin2_path)
 
 feats = torch.from_numpy(audio).to(torch.float32).to("cpu")
