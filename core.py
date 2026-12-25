@@ -53,6 +53,7 @@ if current_script_directory not in sys.path:
     sys.path.append(current_script_directory)
 
 from backend.lib.user_config import get_logs_dir
+from backend.lib.sample_rate import resolve_sample_rate
 
 logs_path = get_logs_dir()
 python = sys.executable
@@ -641,7 +642,7 @@ def run_hsvc_prepare_script(
 def run_preprocess_script(
     model_name: str,
     dataset_path: str,
-    sample_rate: int,
+    sample_rate,
     cpu_cores: int,
     cut_preprocess: str,
     process_effects: bool,
@@ -649,6 +650,7 @@ def run_preprocess_script(
     overlap_len: float,
     normalization_mode: str = "none",
 ):
+    sample_rate = resolve_sample_rate(sample_rate, dataset_path)
     preprocess_script_path = os.path.join(
         current_script_directory, "backend", "train", "preprocess", "preprocess.py"
     )
@@ -681,12 +683,15 @@ def run_extract_script(
     f0_method: str,
     cpu_cores: int,
     gpu: int,
-    sample_rate: int,
+    sample_rate,
     embedder_model: str,
     embedder_model_custom: str = None,
     include_mutes: int = 2,
 ):
     model_path = os.path.join(logs_path, model_name)
+    sample_rate = resolve_sample_rate(
+        sample_rate, os.path.join(model_path, "sliced_audios")
+    )
     extract = os.path.join(
         current_script_directory, "backend", "train", "extract", "extract.py"
     )
@@ -854,6 +859,10 @@ def run_train_script(
             )
             return f"HSVC model {model_name} trained successfully. Shutdown scheduled at {shutdown_datetime}"
         return f"HSVC model {model_name} trained successfully."
+
+    sample_rate = resolve_sample_rate(
+        sample_rate, os.path.join(logs_path, model_name, "sliced_audios")
+    )
 
     if int(sample_rate) == 44100:
         raise click.BadParameter(
@@ -1376,8 +1385,8 @@ def tts(**kwargs):
 @click.option(
     "--sample-rate",
     required=True,
-    type=click.Choice(["32000", "40000", "44100", "48000"]),
-    help="Target sampling rate.",
+    type=click.Choice(["auto", "32000", "40000", "44100", "48000"]),
+    help="Target sampling rate, or 'auto' to follow the dataset's source rate.",
 )
 @click.option(
     "--cpu-cores",
@@ -1417,7 +1426,9 @@ def tts(**kwargs):
 )
 def preprocess(**kwargs):
     """Preprocess a dataset for training."""
-    kwargs["sample_rate"] = int(kwargs["sample_rate"])
+    kwargs["sample_rate"] = resolve_sample_rate(
+        kwargs["sample_rate"], kwargs["dataset_path"]
+    )
     kwargs["chunk_len"] = float(kwargs["chunk_len"])
     kwargs["overlap_len"] = float(kwargs["overlap_len"])
     kwargs["cpu_cores"] = kwargs.get("cpu_cores") or 1
@@ -1534,8 +1545,8 @@ def hsvc_prepare(**kwargs):
 @click.option(
     "--sample-rate",
     required=True,
-    type=click.Choice(["32000", "40000", "44100", "48000"]),
-    help="Target sampling rate.",
+    type=click.Choice(["auto", "32000", "40000", "44100", "48000"]),
+    help="Target sampling rate, or 'auto' to follow the preprocessed audio.",
 )
 @click.option(
     "--embedder-model",
@@ -1567,7 +1578,10 @@ def hsvc_prepare(**kwargs):
 )
 def extract(**kwargs):
     """Extract features from a preprocessed dataset."""
-    kwargs["sample_rate"] = int(kwargs["sample_rate"])
+    kwargs["sample_rate"] = resolve_sample_rate(
+        kwargs["sample_rate"],
+        os.path.join(logs_path, kwargs["model_name"], "sliced_audios"),
+    )
     kwargs["cpu_cores"] = kwargs.get("cpu_cores") or 1
     result = run_extract_script(
         model_name=kwargs["model_name"],

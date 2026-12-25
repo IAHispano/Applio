@@ -28,6 +28,7 @@ sys.path.append(now_directory)
 
 import logging
 
+from backend.lib.sample_rate import resolve_sample_rate
 from backend.lib.utils import load_audio_ta
 from backend.train.preprocess.slicer import Slicer
 
@@ -281,6 +282,11 @@ def preprocess_training_set(
     if not os.path.isdir(input_root):
         print(f"The dataset path is not a directory: '{input_root}'.")
         sys.exit(1)
+    try:
+        sr = resolve_sample_rate(sr, input_root)
+    except ValueError as error:
+        print(str(error))
+        sys.exit(1)
     start_time = time.time()
     pp = PreProcess(sr, exp_dir)
     print(f"Starting preprocess with {num_processes} processes...")
@@ -344,7 +350,7 @@ def preprocess_training_set(
 if __name__ == "__main__":
     experiment_directory = str(sys.argv[1])
     input_root = str(sys.argv[2])
-    sample_rate = int(sys.argv[3])
+    sample_rate = resolve_sample_rate(sys.argv[3], input_root)
     num_processes = sys.argv[4]
     if num_processes.lower() == "none":
         num_processes = multiprocessing.cpu_count()

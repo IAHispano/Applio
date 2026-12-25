@@ -25,6 +25,7 @@ sys.path.append(os.path.join(now_dir))
 import backend.lib.zluda
 from backend.configs.config import Config
 from backend.lib.predictors.f0 import CREPE, FCPE, RMVPE, SWIFT, load_high_register_settings
+from backend.lib.sample_rate import resolve_sample_rate
 from backend.lib.utils import load_audio, load_embedding
 from backend.train.extract.preparing_files import generate_config, generate_filelist
 
@@ -329,6 +330,12 @@ if __name__ == "__main__":
         print(
             f"Folder for feature extraction not found at {wav_path}. Did you run the preprocessing step?"
         )
+        sys.exit(1)
+
+    try:
+        sample_rate = resolve_sample_rate(sample_rate, wav_path)
+    except ValueError as error:
+        print(str(error), file=sys.stderr)
         sys.exit(1)
 
     os.makedirs(os.path.join(exp_dir, "f0"), exist_ok=True)
