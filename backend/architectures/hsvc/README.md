@@ -8,13 +8,13 @@ The [HSVC technical report](https://github.com/IAHispano/HSVC/blob/main/paper/HS
 
 ## Installation and development
 
-Applio installs the [standalone HSVC engine](https://github.com/IAHispano/HSVC) from a pinned GitHub source archive in [`requirements-engine.txt`](../../../requirements-engine.txt). To update an existing checkout, run the engine installer from the Applio directory.
+Applio installs the [standalone HSVC package](https://pypi.org/project/hsvc/) from PyPI (`hsvc[train,faiss,tts]`) via [`requirements-engine.txt`](../../../requirements-engine.txt). To update an existing checkout, run the engine installer from the Applio directory.
 
 ```bash
 python -m pip install -r requirements-engine.txt
 ```
 
-The standalone repository owns the generator, feature streamer, losses, training, and packaged configs. Applio owns its UI, offline and live audio integration, and experiment orchestration. The former Applio commands for HSVC inference, training, pretraining, dataset preparation, and checkpoint conversion forward to the package. Develop engine changes in HSVC, then update the archive revision in Applio after validation. For a local engine checkout, install that checkout in the Applio environment with `python -m pip install -e /path/to/HSVC`.
+The standalone repository owns the generator, feature streamer, losses, training, and packaged configs. Applio owns its UI, offline and live audio integration, and experiment orchestration. The former Applio commands for HSVC inference, training, pretraining, dataset preparation, and checkpoint conversion forward to the package. Develop engine changes in [IAHispano/HSVC](https://github.com/IAHispano/HSVC) and publish a GitHub Release to push the new version to PyPI automatically. For a local engine checkout, install that checkout in the Applio environment with `python -m pip install -e /path/to/HSVC`.
 
 ## Architecture Overview
 
