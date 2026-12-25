@@ -1,3 +1,4 @@
+import inspect
 import os
 import sys
 
@@ -20,6 +21,23 @@ from backend.lib.predictors.f0 import CREPE, FCPE, RMVPE, SWIFT
 import logging
 
 logging.getLogger("faiss").setLevel(logging.WARNING)
+
+
+def _supports_broadband_noise_prob(net_g) -> bool:
+    """Return True if net_g.forward accepts the causal broadband_noise_prob kwarg."""
+    cached = getattr(net_g, "_applio_supports_bb_noise", None)
+    if cached is not None:
+        return bool(cached)
+    try:
+        params = inspect.signature(net_g.forward).parameters
+        supported = "broadband_noise_prob" in params
+    except (TypeError, ValueError, AttributeError):
+        supported = False
+    try:
+        setattr(net_g, "_applio_supports_bb_noise", supported)
+    except Exception:
+        pass
+    return supported
 
 FILTER_ORDER = 5
 CUTOFF_FREQUENCY = 48  # Hz
@@ -482,6 +500,32 @@ class Pipeline:
                         extra_kwargs["source_f0_sr"] = hsvc_state["source_f0_sr"][:, :n_samples_out].to(self.device)
                     if hsvc_state.get("source_noise") is not None:
                         extra_kwargs["source_noise"] = hsvc_state["source_noise"][:, :n_samples_out].to(self.device)
+                    if (
+                        hsvc_state.get("broadband_noise_prob") is not None
+                        and _supports_broadband_noise_prob(net_g)
+                    ):
+                        extra_kwargs["broadband_noise_prob"] = (
+                            hsvc_state["broadband_noise_prob"][:, :p_len].to(self.device)
+                        )
+                elif _supports_broadband_noise_prob(net_g):
+                    from hsvc.audio import compute_broadband_noise_prob
+
+                    bb_wav, bb_sr = (
+                        (audio_fullband, net_g.config.sample_rate)
+                        if audio_fullband is not None
+                        else (audio0, self.sample_rate)
+                    )
+                    bb_prob = compute_broadband_noise_prob(
+                        bb_wav,
+                        bb_sr,
+                        p_len,
+                        vuv_conf[0, :p_len].detach().cpu().numpy(),
+                        energy_db[0, :p_len].detach().cpu().numpy(),
+                        causal=True,
+                    )
+                    extra_kwargs["broadband_noise_prob"] = (
+                        torch.from_numpy(bb_prob).unsqueeze(0).to(self.device)
+                    )
 
                 audio1 = (
                     net_g(
@@ -681,6 +725,7 @@ class Pipeline:
         # full track (eliminating chunk-to-chunk loudness/floor steps) and carry coherent
         # harmonic phase + white-noise excitation across chunks on long audio.
         hsvc_full_controls = None
+        hsvc_bb_prob_full = None
         hsvc_clean_f0_full = None
         hsvc_phase_turns = None
         hsvc_noise_buf = None
@@ -688,7 +733,11 @@ class Pipeline:
         hsvc_prev_start = 0
         hsvc_prev_f0_sr = None
         if is_hsvc:
-            from hsvc.audio import clean_hsvc_controls, compute_energy_100hz_torch
+            from hsvc.audio import (
+                clean_hsvc_controls,
+                compute_broadband_noise_prob,
+                compute_energy_100hz_torch,
+            )
             from hsvc.source import clean_source_f0, upsample_source_f0
 
             ctrl_wav, ctrl_sr = (
@@ -719,6 +768,16 @@ class Pipeline:
 
                 vuv_c_full = support_voiced_onsets(f0_c_full, vuv_c_full, e_c_full)
             hsvc_full_controls = (f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full)
+            if _supports_broadband_noise_prob(net_g):
+                bb_full = compute_broadband_noise_prob(
+                    ctrl_wav,
+                    ctrl_sr,
+                    p_len,
+                    vuv_c_full[0, :p_len].detach().cpu().numpy(),
+                    e_c_full[0, :p_len].detach().cpu().numpy(),
+                    causal=True,
+                )
+                hsvc_bb_prob_full = torch.from_numpy(bb_full).unsqueeze(0).to(self.device)
             if len(opt_ts) > 0:
                 hsvc_clean_f0_full = clean_source_f0(f0_c_full)
                 hsvc_phase_turns = f0_c_full.new_zeros((1, 1), dtype=torch.float64)
@@ -736,8 +795,13 @@ class Pipeline:
                 hf_cf[:, start_frame:end_frame],
                 vf_cf,
             )
+            bb_slice = (
+                hsvc_bb_prob_full[:, start_frame:end_frame]
+                if hsvc_bb_prob_full is not None
+                else None
+            )
             if hsvc_clean_f0_full is None:
-                return ctrls, None
+                return ctrls, ({"broadband_noise_prob": bb_slice} if bb_slice is not None else None)
             hop_out = net_g.config.hop_in
             halo_s = max(0, start_frame - 1)
             halo_e = min(p_len, end_frame + 1)
@@ -767,6 +831,8 @@ class Pipeline:
                 "source_f0_sr": chunk_f0_sr,
                 "source_noise": hsvc_noise_buf[:, :win_samples],
             }
+            if bb_slice is not None:
+                state["broadband_noise_prob"] = bb_slice
             return ctrls, state
 
         for t in opt_ts:

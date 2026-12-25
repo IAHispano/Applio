@@ -26,7 +26,7 @@ def model_blender(name, path1, path2, ratio):
         is_hsvc1 = arch1 in ("hsvc", "harmonix")
         is_hsvc2 = arch2 in ("hsvc", "harmonix")
         if is_hsvc1 != is_hsvc2:
-            return "Fail to merge the models. Cannot blend RVC and HSVC models."
+            return "Fail to merge the models. Cannot blend RVC and HSVC models.", None
 
         sr1 = str(ckpt1["sr"]).lower().replace("k", "000")
         sr2 = str(ckpt2["sr"]).lower().replace("k", "000")
@@ -43,13 +43,15 @@ def model_blender(name, path1, path2, ratio):
         cfg_sr = ckpt1["sr"] if is_hsvc1 else sr1
         vocoder = "HSVC" if is_hsvc1 else ckpt1.get("vocoder", "HiFi-GAN")
         speaker_map = ckpt1.get("speaker_map", {}) if is_hsvc1 else None
+        embedder_model = ckpt1.get("embedder_model", "contentvec") if is_hsvc1 else None
+        speakers_id = ckpt1.get("speakers_id", 1) if is_hsvc1 else None
 
         if "model" in ckpt1:
-            ckpt1 = extract(ckpt1)
+            ckpt1 = extract(ckpt1)["weight"]
         else:
             ckpt1 = ckpt1["weight"]
         if "model" in ckpt2:
-            ckpt2 = extract(ckpt2)
+            ckpt2 = extract(ckpt2)["weight"]
         else:
             ckpt2 = ckpt2["weight"]
 
@@ -62,7 +64,9 @@ def model_blender(name, path1, path2, ratio):
         opt = OrderedDict()
         opt["weight"] = {}
         for key in ckpt1.keys():
-            if (
+            if not ckpt1[key].is_floating_point():
+                opt["weight"][key] = ckpt1[key]
+            elif (
                 key
                 in (
                     "emb_g.weight",
@@ -90,8 +94,8 @@ def model_blender(name, path1, path2, ratio):
         if is_hsvc1:
             opt["architecture"] = "hsvc"
             opt["speaker_map"] = speaker_map or {}
-            opt["embedder_model"] = ckpt1.get("embedder_model", "contentvec")
-            opt["speakers_id"] = ckpt1.get("speakers_id", 1)
+            opt["embedder_model"] = embedder_model
+            opt["speakers_id"] = speakers_id
 
         torch.save(opt, os.path.join(get_logs_dir(), f"{name}.pth"))
         print(message)

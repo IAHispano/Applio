@@ -155,6 +155,8 @@ class Realtime:
             # device,
             sid,
             device=kwargs.get("device"),
+            hsvc_ref_audio=kwargs.get("hsvc_ref_audio"),
+            hsvc_ref_encoder=kwargs.get("hsvc_ref_encoder"),
         )
         self.device = self.pipeline.device
         self.dtype = self.pipeline.dtype

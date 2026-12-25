@@ -275,6 +275,9 @@ def get_pth_list():
         for dirpath, _, filenames in os.walk(models_path)
         for filename in filenames
         if filename.endswith(".pth")
+        and not filename.lower().endswith(
+            ("_d.pth", "_ref_encoder.pth", "_ref_encoder_fp16.pth")
+        )
     ]
 
 

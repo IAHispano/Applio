@@ -620,3 +620,97 @@ def test_infer_resample_sr_and_hsvc_discriminator_guard(monkeypatch):
         assert seen_sids == [0]
 
 
+def test_hsvc_pipeline_passes_broadband_noise_prob_to_generator():
+    """Offline HSVC pipeline should compute and forward causal broadband_noise_prob."""
+    from types import SimpleNamespace
+
+    from backend.infer.pipeline import Pipeline
+
+    cfg = HSVCConfig(sample_rate=48000)
+    G = HSVCGenerator(cfg).eval()
+    seen = []
+    orig_forward = G.forward
+
+    from functools import wraps
+
+    @wraps(orig_forward)
+    def spy_forward(*args, **kwargs):
+        seen.append(kwargs.get("broadband_noise_prob"))
+        return orig_forward(*args, **kwargs)
+
+    G.forward = spy_forward
+    pipe = Pipeline(48000, SimpleNamespace(device="cpu", x_pad=1, x_query=1, x_center=2, x_max=2), is_hsvc=True)
+    dummy_hubert = lambda x: {"last_hidden_state": torch.zeros((1, max(1, x.shape[1] // 320), 768))}
+    audio_16k = (np.random.default_rng(0).standard_normal(16000) * 0.05).astype(np.float32)
+    out = pipe.voice_conversion(
+        dummy_hubert,
+        G,
+        torch.tensor([0]),
+        audio_16k,
+        torch.ones((1, 100), dtype=torch.long),
+        torch.zeros((1, 100), dtype=torch.float32),
+        None,
+        None,
+        0.0,
+        "v2",
+        0.5,
+    )
+    assert len(seen) == 1 and seen[0] is not None
+    assert seen[0].shape == (1, 100)
+    assert np.isfinite(out).all()
+
+
+def test_realtime_hotswap_updates_hsvc_flag_and_resets_state():
+    """Hot-swapping RVC <-> HSVC in realtime worker must sync _is_hsvc and reset state."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from backend.realtime.worker import _apply_config
+
+    reset_called = []
+    graph_called = []
+
+    class FakeVC:
+        architecture = "rvc"
+        version = "v2"
+        use_f0 = 1
+        tgt_sr = 40000
+        checkpoint_embedder = None
+
+        def load_model(self, path):
+            self._path = path
+
+        def setup_network(self):
+            self.architecture = "hsvc"
+            self.tgt_sr = 48000
+            self.checkpoint_embedder = "contentvec"
+
+    pipeline = SimpleNamespace(
+        vc=FakeVC(),
+        version="v2",
+        use_f0=1,
+        tgt_sr=40000,
+        _graph_cache="stale",
+        _update_graph_support=lambda: graph_called.append(True),
+        reset_hsvc_state=lambda: reset_called.append(True),
+        hubert_model=Mock(),
+    )
+    vc_model = SimpleNamespace(
+        model_path="old_rvc.pth",
+        embedder_model="contentvec",
+        device="cpu",
+        dtype=torch.float32,
+        _is_hsvc=False,
+        pipeline=pipeline,
+        resample_out=None,
+        reduced_noise="old",
+    )
+    vc = SimpleNamespace(vc_model=vc_model, device="cpu")
+    _apply_config(vc, {"model_path": "new_hsvc.pth"})
+    assert vc_model._is_hsvc is True
+    assert pipeline.tgt_sr == 48000
+    assert graph_called == [True]
+    assert reset_called == [True]
+
+
+

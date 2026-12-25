@@ -191,3 +191,26 @@ def test_realtime_hsvc_v5_preserves_spin_v2_embedder(tmp_path, monkeypatch):
     assert vc.architecture == "hsvc"
     assert vc.cpt is None
     assert vc.checkpoint_embedder == "spin-v2"
+
+
+def test_worker_map_params_forwards_hsvc_oneshot_and_architecture():
+    from backend.infer.worker import map_params
+
+    mapped = map_params(
+        {
+            "pthPath": "",
+            "hsvcRefAudio": "/tmp/ref.wav",
+            "hsvcRefEncoder": "/tmp/enc.pth",
+            "expectedArchitecture": "HSVC",
+            "hsvcAutoGain": False,
+            "hsvcClarity": True,
+        },
+        "/tmp/in.wav",
+        "/tmp/out.wav",
+    )
+    assert mapped["hsvc_ref_audio"] == "/tmp/ref.wav"
+    assert mapped["hsvc_ref_encoder"] == "/tmp/enc.pth"
+    assert mapped["expected_architecture"] == "HSVC"
+    assert mapped["hsvc_auto_gain"] is False
+    assert mapped["hsvc_clarity"] is True
+

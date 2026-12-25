@@ -82,6 +82,9 @@ def map_params(params: dict, input_path: str, output_path: str) -> dict:
         "volume_envelope": float(params.get("volumeEnvelope", 1.0)),
         "hsvc_auto_gain": to_bool(params.get("hsvcAutoGain"), default=True),
         "hsvc_clarity": to_bool(params.get("hsvcClarity"), default=True),
+        "hsvc_ref_audio": params.get("hsvcRefAudio") or None,
+        "hsvc_ref_encoder": params.get("hsvcRefEncoder") or None,
+        "expected_architecture": params.get("expectedArchitecture") or None,
         "protect": float(params.get("protect", 0.5)),
         "f0_method": str(params.get("f0Method", "auto")),
         "inference_engine": params.get("inferenceEngine", "torch"),
@@ -162,8 +165,17 @@ def run_worker():
                         candidates = []
                         for r, _, files in os.walk(logs_dir):
                             for f in files:
-                                if f.lower().endswith(".pth") and not f.startswith(
-                                    ("G_", "D_")
+                                low = f.lower()
+                                if (
+                                    low.endswith(".pth")
+                                    and not f.startswith(("G_", "D_"))
+                                    and not low.endswith(
+                                        (
+                                            "_d.pth",
+                                            "_ref_encoder.pth",
+                                            "_ref_encoder_fp16.pth",
+                                        )
+                                    )
                                 ):
                                     full_p = os.path.join(r, f)
                                     try:
@@ -241,16 +253,72 @@ def run_worker():
                     }
                 )
             elif cmd == "tts":
-                import asyncio
-                import edge_tts
-
+                params = req.get("params", {})
+                tts_mode = str(req.get("ttsMode") or params.get("ttsMode") or "auto")
                 tts_text = req.get("ttsText", "")
                 tts_file = req.get("ttsFile", "")
                 tts_voice = req.get("ttsVoice", "en-US-AnaNeural")
                 tts_rate = int(req.get("ttsRate", 0))
                 output_tts_path = req.get("outputTtsPath")
                 output_rvc_path = req.get("outputRvcPath")
-                params = req.get("params", {})
+
+                if tts_mode == "hsvc-native":
+                    from core import run_tts_script
+
+                    _, final_out = run_tts_script(
+                        tts_file=tts_file or "",
+                        tts_text=tts_text or "",
+                        tts_voice=tts_voice or "en-US-AnaNeural",
+                        tts_rate=tts_rate,
+                        pitch=int(params.get("pitch", 0)),
+                        index_rate=float(params.get("indexRate", 0.75)),
+                        volume_envelope=float(params.get("volumeEnvelope", 1.0)),
+                        protect=float(params.get("protect", 0.5)),
+                        f0_method=str(params.get("f0Method", "auto")),
+                        output_tts_path=output_tts_path,
+                        output_rvc_path=output_rvc_path or "",
+                        pth_path=params.get("pthPath", "") or "",
+                        index_path=params.get("indexPath", "") or "",
+                        f0_autotune=to_bool(params.get("f0Autotune", False)),
+                        f0_autotune_strength=float(params.get("f0AutotuneStrength", 1.0)),
+                        proposed_pitch=to_bool(params.get("proposedPitch", False)),
+                        proposed_pitch_threshold=float(
+                            params.get("proposedPitchThreshold", 155.0)
+                        ),
+                        export_format=str(params.get("exportFormat", "WAV")),
+                        embedder_model=str(params.get("embedderModel", "contentvec")),
+                        embedder_model_custom=params.get("embedderModelCustom") or None,
+                        sid=int(params.get("sid", 0)),
+                        tts_mode="hsvc-native",
+                        hstts_model=params.get("hsttsModel") or None,
+                        hstts_language=str(params.get("hsttsLanguage") or "en"),
+                        hstts_speaker=params.get("hsttsSpeaker") or None,
+                        hstts_decoder=params.get("hsttsDecoder") or None,
+                        hstts_voice_source=str(
+                            params.get("hsttsVoiceSource") or "default"
+                        ),
+                        hstts_ref_audio=params.get("hsttsRefAudio") or None,
+                        hstts_ref_encoder=params.get("hsttsRefEncoder") or None,
+                        hstts_steps=int(params.get("hsttsSteps") or 12),
+                        hsvc_auto_gain=to_bool(params.get("hsvcAutoGain"), default=True),
+                        hsvc_clarity=to_bool(params.get("hsvcClarity"), default=True),
+                    )
+                    sys.stdout.flush()
+                    send_ipc(
+                        {
+                            "type": "done",
+                            "id": job_id,
+                            "success": True,
+                            "outputTtsPath": final_out,
+                            "outputRvcPath": None,
+                            "outputPath": final_out,
+                            "info": "Native HSVC TTS synthesis completed.",
+                        }
+                    )
+                    continue
+
+                import asyncio
+                import edge_tts
 
                 if tts_file and os.path.exists(tts_file):
                     try:
@@ -274,20 +342,27 @@ def run_worker():
                 )
                 print(f"TTS audio generated at '{output_tts_path}'")
 
+                expected_architecture = {"edge-hsvc": "HSVC", "edge-rvc": "RVC"}.get(
+                    tts_mode
+                )
                 final_out = output_tts_path
-                if output_rvc_path and params.get("pthPath"):
+                if output_rvc_path and (
+                    params.get("pthPath") or params.get("hsvcRefAudio")
+                ):
                     os.makedirs(
                         os.path.dirname(os.path.abspath(output_rvc_path)), exist_ok=True
                     )
                     kwargs = map_params(params, output_tts_path, output_rvc_path)
                     kwargs["cleanup_stage"] = "output"
+                    if expected_architecture and not kwargs.get("expected_architecture"):
+                        kwargs["expected_architecture"] = expected_architecture
                     vc.convert_audio(**kwargs)
                     export_format = kwargs.get("export_format", "WAV")
                     final_out = (
                         os.path.splitext(output_rvc_path)[0]
                         + f".{export_format.lower()}"
                     )
-                    print(f"TTS RVC conversion completed at '{final_out}'")
+                    print(f"TTS voice conversion completed at '{final_out}'")
                 elif params.get("cleanupMode", "off") != "off":
                     from backend.lib.tools.audio_cleanup import cleanup_file
 
@@ -307,6 +382,21 @@ def run_worker():
                         "outputRvcPath": final_out if output_rvc_path else None,
                         "outputPath": final_out,
                         "info": "TTS synthesis completed.",
+                    }
+                )
+            elif cmd == "native_tts_options":
+                from backend.architectures.hsvc.tts import native_tts_options
+
+                options = native_tts_options(
+                    req.get("hsttsModel") or None,
+                    req.get("decoder") or None,
+                )
+                send_ipc(
+                    {
+                        "type": "done",
+                        "id": job_id,
+                        "success": True,
+                        "options": options,
                     }
                 )
             elif cmd == "preload_model":

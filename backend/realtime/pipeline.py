@@ -1,3 +1,4 @@
+import inspect
 import os
 import sys
 import types
@@ -255,11 +256,20 @@ class Realtime_Pipeline:
         )
         if self.embedder_fp16:
             print("[Experimental] HuBERT FP16 autocast enabled for realtime.")
+        self._gpu_name = gpu_name
+        self._update_graph_support()
+
+    def _update_graph_support(self):
+        """Re-evaluate CUDA graph eligibility (disabled for HSVC dynamic synthesis)."""
+        gpu_name = getattr(self, "_gpu_name", "") or (
+            getattr(self.vc.config, "gpu_name", None) or ""
+        )
+        self._graph_cache = None
         self._graph_supported = (
-            getattr(vc, "architecture", "rvc") != "hsvc"
+            getattr(self.vc, "architecture", "rvc") != "hsvc"
             and (
-                not getattr(vc, "onnx_decoder", False)
-                or getattr(vc.net_g.dec, "cuda_device", None) is not None
+                not getattr(self.vc, "onnx_decoder", False)
+                or getattr(self.vc.net_g.dec, "cuda_device", None) is not None
             )
             and str(self.device).startswith("cuda")
             and "NVIDIA" in gpu_name
@@ -747,6 +757,41 @@ class Realtime_Pipeline:
                     self._hsvc_prev_f0_edge = None
 
                 net_dtype = next(self.vc.net_g.parameters()).dtype
+                hsvc_extra = {}
+                supports_bb = getattr(self.vc.net_g, "_applio_supports_bb_noise", None)
+                if supports_bb is None:
+                    try:
+                        supports_bb = (
+                            "broadband_noise_prob"
+                            in inspect.signature(self.vc.net_g.forward).parameters
+                        )
+                    except (TypeError, ValueError, AttributeError):
+                        supports_bb = False
+                    try:
+                        setattr(self.vc.net_g, "_applio_supports_bb_noise", supports_bb)
+                    except Exception:
+                        pass
+                if supports_bb:
+                    from hsvc.audio import compute_broadband_noise_prob
+
+                    bb_wav, bb_sr = (
+                        (audio_48k, 48000)
+                        if audio_48k is not None
+                        else (audio, self.sample_rate)
+                    )
+                    bb_prob = compute_broadband_noise_prob(
+                        bb_wav.detach().cpu().float().numpy(),
+                        bb_sr,
+                        p_len,
+                        vuv_conf[0, :p_len].detach().cpu().float().numpy(),
+                        energy_db[0, :p_len].detach().cpu().float().numpy(),
+                        causal=True,
+                    )
+                    hsvc_extra["broadband_noise_prob"] = (
+                        torch.from_numpy(bb_prob)
+                        .unsqueeze(0)
+                        .to(device=self.device, dtype=net_dtype)
+                    )
                 y_full = self.vc.net_g(
                     feats.to(net_dtype),
                     f0_in.to(net_dtype),
@@ -757,6 +802,7 @@ class Realtime_Pipeline:
                     init_turns=self._hsvc_init_turns,
                     source_f0_sr=source_f0_sr,
                     source_noise=self._hsvc_source_noise,
+                    **hsvc_extra,
                 )[0, 0]
                 end_s = min(y_full.shape[0], start_s + return_length * hop_out)
                 out_audio = torch.clip(y_full[start_s:end_s], -1.0, 1.0)

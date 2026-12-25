@@ -81,6 +81,10 @@ def get_files(type="model"):
                 continue
             if any(file.startswith(p) for p in exclude_prefixes):
                 continue
+            if is_model and file.lower().endswith(
+                ("_d.pth", "_ref_encoder.pth", "_ref_encoder_fp16.pth")
+            ):
+                continue
             full = os.path.join(root, file)
             if not is_model and is_trained_index(full):
                 continue

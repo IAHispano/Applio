@@ -143,6 +143,43 @@ def _apply_config(vc: VoiceChanger, cfg):
         vc.vc_model.pipeline.version = vc.vc_model.pipeline.vc.version
         vc.vc_model.pipeline.use_f0 = vc.vc_model.pipeline.vc.use_f0
         vc.vc_model.pipeline.tgt_sr = vc.vc_model.pipeline.vc.tgt_sr
+        is_hsvc = getattr(vc.vc_model.pipeline.vc, "architecture", "rvc") == "hsvc"
+        vc.vc_model._is_hsvc = is_hsvc
+        if hasattr(vc.vc_model.pipeline, "_update_graph_support"):
+            vc.vc_model.pipeline._update_graph_support()
+        else:
+            vc.vc_model.pipeline._graph_cache = None
+        if hasattr(vc.vc_model.pipeline, "reset_hsvc_state"):
+            vc.vc_model.pipeline.reset_hsvc_state()
+        if is_hsvc:
+            expected_emb = getattr(vc.vc_model.pipeline.vc, "checkpoint_embedder", None)
+            _known_embedders = {
+                "contentvec",
+                "spin",
+                "spin-v2",
+                "chinese-hubert-base",
+                "japanese-hubert-base",
+                "korean-hubert-base",
+            }
+            if (
+                expected_emb in _known_embedders
+                and vc.vc_model.embedder_model != "custom"
+                and vc.vc_model.embedder_model != expected_emb
+            ):
+                from backend.lib.utils import load_embedding
+                from backend.realtime.pipeline import strip_parametrizations
+
+                print(
+                    f"[HSVC Realtime] Auto-switching embedder to '{expected_emb}' after model hot-swap."
+                )
+                old = vc.vc_model.pipeline.hubert_model
+                del old
+                hubert_model = load_embedding(expected_emb, None)
+                strip_parametrizations(hubert_model)
+                hubert_model = hubert_model.to(vc.vc_model.dtype).to(vc.vc_model.device)
+                hubert_model.eval()
+                vc.vc_model.pipeline.hubert_model = hubert_model
+                vc.vc_model.embedder_model = expected_emb
         vc.vc_model.resample_out = tat.Resample(
             orig_freq=vc.vc_model.pipeline.tgt_sr,
             new_freq=AUDIO_SAMPLE_RATE,
