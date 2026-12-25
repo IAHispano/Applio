@@ -19,7 +19,12 @@ sys.path.append(now_dir)
 
 import backend.lib.zluda  # sets MIOPEN_FIND_MODE on AMD; must land before the first conv
 from backend.infer.pipeline import Pipeline as VC
-from backend.lib.utils import load_audio_infer, load_embedding, resolve_index_path
+from backend.lib.utils import (
+    load_audio_infer,
+    load_embedding,
+    resolve_index_path,
+    save_audio,
+)
 from backend.architectures.rvc.synthesizers import Synthesizer
 from backend.configs.config import inference_config
 from backend.infer.wrapper import ONNXRVC
@@ -139,7 +144,7 @@ class VoiceConverter:
                 audio = librosa.resample(
                     audio, orig_sr=sample_rate, target_sr=target_sr, res_type="soxr_vhq"
                 )
-                sf.write(output_path, audio, target_sr, format=output_format.lower())
+                save_audio(output_path, audio, target_sr, output_format)
             return output_path
         except Exception as error:
             print(f"An error occurred converting the audio format: {error}")

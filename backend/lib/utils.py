@@ -199,6 +199,39 @@ def load_audio_infer(
     return np.array(audio).flatten()
 
 
+def save_audio(file, audio, sample_rate, output_format):
+    """Write mono audio as WAV, MP3, FLAC, OGG or M4A."""
+    if output_format.upper() != "M4A":
+        import soundfile as sf
+
+        sf.write(file, audio, sample_rate, format=output_format)
+        return
+
+    # soundfile has no AAC encoder. The samples go through stdin because the
+    # source WAV can have the same path as the output.
+    import subprocess
+
+    import numpy as np
+
+    from backend.lib.tools.audio_cleanup import find_ffmpeg
+
+    ffmpeg = find_ffmpeg(
+        "M4A export requires FFmpeg. Install it or select another format."
+    )
+    result = subprocess.run(
+        [ffmpeg, "-hide_banner", "-loglevel", "error", "-y"]
+        + ["-f", "f32le", "-ar", str(sample_rate), "-ac", "1", "-i", "pipe:0"]
+        + ["-c:a", "aac", "-b:a", "192k", "-f", "ipod", str(file)],
+        input=np.asarray(audio, dtype="<f4").tobytes(),
+        capture_output=True,
+        creationflags=(
+            getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        ),
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode("utf-8", errors="replace")[-2000:])
+
+
 def _added_index_path(path):
     folder, name = os.path.split(path)
     return os.path.join(folder, name.replace("trained_", "added_", 1))
