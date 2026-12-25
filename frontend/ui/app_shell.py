@@ -138,7 +138,13 @@ def build_workspace(builders, translate=lambda text: text):
     """Build persistent Gradio workspaces with app-style sidebar navigation."""
     nav = {}
     terminal_controls = None
-    entries = [item for _, items in SECTIONS for item in items]
+    filtered_sections = [
+        (section, [item for item in items if item[0] in builders])
+        for section, items in SECTIONS
+    ]
+    filtered_sections = [(s, items) for s, items in filtered_sections if items]
+    entries = [item for _, items in filtered_sections for item in items]
+    default_key = "inference" if "inference" in builders else entries[0][0]
     with gr.Row(elem_id="applio-shell", equal_height=False):
         with gr.Column(scale=0, min_width=220, elem_id="applio-sidebar"):
             assets_dir = _ROOT.parents[1] / "assets"
@@ -166,7 +172,7 @@ def build_workspace(builders, translate=lambda text: text):
                 queue=False,
             )
             with gr.Column(elem_id="applio-navigation"):
-                for section, items in SECTIONS:
+                for section, items in filtered_sections:
                     with gr.Column(
                         scale=0, min_width=0, elem_classes="applio-nav-group"
                     ):
@@ -179,7 +185,7 @@ def build_workspace(builders, translate=lambda text: text):
                             nav[key] = gr.Button(
                                 translate(label),
                                 variant=(
-                                    "primary" if key == "inference" else "secondary"
+                                    "primary" if key == default_key else "secondary"
                                 ),
                                 elem_classes=["applio-nav-item", f"applio-nav-{key}"],
                             )
@@ -200,7 +206,7 @@ def build_workspace(builders, translate=lambda text: text):
             )
 
         with gr.Column(elem_id="applio-content", min_width=0):
-            with gr.Tabs(selected="inference", elem_id="applio-pages") as pages:
+            with gr.Tabs(selected=default_key, elem_id="applio-pages") as pages:
                 for key, title in entries:
                     with gr.Tab(
                         title,

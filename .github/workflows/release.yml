@@ -168,5 +168,12 @@ jobs:
             ref: context.ref,
             inputs: { tag: '${{ steps.check-version.outputs.tag }}' },
             });
+            await github.rest.actions.createWorkflowDispatch({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            workflow_id: 'sync_hf_spaces.yml',
+            ref: context.ref,
+            inputs: { tag: '${{ steps.check-version.outputs.tag }}' },
+            });
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
