@@ -1095,7 +1095,7 @@ checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
 [[package]]
 name = "hsvc"
 version = "5.0.0"
-source = "git+https://github.com/IAHispano/HSVC?branch=rust#130b43201a8be6aa5f4c86d3ac7ba96c7d98c6cd"
+source = "git+https://github.com/IAHispano/HSVC?branch=rust#51e39cbdbd945ea3978142e4c27a08af2f022f28"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -2585,7 +2585,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
