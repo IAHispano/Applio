@@ -271,6 +271,25 @@ pub fn predictor(name: &str) -> Result<PathBuf> {
     fetch(&format!("{BASE}/predictors/{name}"), &path, None)?;
     Ok(path)
 }
+
+/// Resolve or download the official HSVC V5 One-Shot `HSVCReferenceEncoder` sidecar.
+pub fn hsvc_ref_encoder() -> Result<PathBuf> {
+    const NAME: &str = "HSVC-Base-48k_v5_21M_ref_encoder.pth";
+    const SHA256: &str = "c53e15efa0726497f5c20a0d91e5bf066ef48d6c67976c4159ace5df518aa784";
+    const URL: &str = "https://huggingface.co/IAHispano/HSVC-Base-48k_v5_21M/resolve/main/HSVC-Base-48k_v5_21M_ref_encoder.pth";
+    let local = settings::models().join("pretraineds/hsvc").join(NAME);
+    if local.is_file() {
+        return Ok(local);
+    }
+    if let Some(dirs) = directories::BaseDirs::new() {
+        let cached = dirs.home_dir().join(".cache/hsvc/pretrained").join(NAME);
+        if cached.is_file() {
+            return Ok(cached);
+        }
+    }
+    fetch(URL, &local, Some(SHA256))?;
+    Ok(local)
+}
 pub fn pretrained(v: Vocoder, sr: i64) -> Result<(PathBuf, PathBuf)> {
     let (remote, dir) = match (v, sr) {
         (Vocoder::Hifi, 32000 | 40000 | 48000) => ("pretrained_v2", "hifi-gan"),

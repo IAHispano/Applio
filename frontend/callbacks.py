@@ -40,6 +40,8 @@ def run_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    hsvc_ref_audio: str = None,
+    hsvc_ref_encoder: str = None,
 ):
     params = _options(locals())
     result = offline(
@@ -76,6 +78,8 @@ def run_batch_infer_script(
     onnx_precision: str = "auto",
     cleanup_mode: str = "off",
     cleanup_strength: float = 12,
+    hsvc_ref_audio: str = None,
+    hsvc_ref_encoder: str = None,
 ):
     params = _options(locals())
     return offline(

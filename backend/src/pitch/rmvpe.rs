@@ -141,6 +141,10 @@ impl Rmvpe {
         self.out.linear(&output).sigmoid()
     }
     pub fn infer(&self, audio: &[f32], threshold: f32) -> Result<Vec<f32>> {
+        Ok(self.infer_with_conf(audio, threshold)?.0)
+    }
+
+    pub fn infer_with_conf(&self, audio: &[f32], threshold: f32) -> Result<(Vec<f32>, Vec<f32>)> {
         let _guard = tch::no_grad_guard();
         let audio = Tensor::from_slice(audio).unsqueeze(0);
         let mel = self.mel.log(&self.mel.magnitude(&audio, true, 0.));
@@ -160,32 +164,32 @@ impl Rmvpe {
         }
         .narrow(1, 0, n);
         let values = Vec::<f32>::try_from(salience.view([-1]).to_device(Device::Cpu))?;
-        Ok(values
-            .as_chunks::<360>()
-            .0
-            .iter()
-            .map(|row| {
-                let (idx, &peak) = row
-                    .iter()
-                    .enumerate()
-                    .max_by(|a, b| a.1.total_cmp(b.1))
-                    .unwrap();
-                if peak <= threshold {
-                    return 0.;
-                }
-                let mut weight = 0.;
-                let mut sum = 0.;
-                for (i, &w) in row
-                    .iter()
-                    .enumerate()
-                    .take(idx + 5)
-                    .skip(idx.saturating_sub(4))
-                {
-                    weight += w as f64;
-                    sum += w as f64 * (20. * i as f64 + 1_997.379_408_437_619);
-                }
-                (10. * (sum / weight / 1200.).exp2()) as f32
-            })
-            .collect())
+        let mut f0 = Vec::with_capacity(values.len() / 360);
+        let mut conf = Vec::with_capacity(values.len() / 360);
+        for row in values.as_chunks::<360>().0 {
+            let (idx, &peak) = row
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            conf.push(peak);
+            if peak <= threshold {
+                f0.push(0.);
+                continue;
+            }
+            let mut weight = 0.;
+            let mut sum = 0.;
+            for (i, &w) in row
+                .iter()
+                .enumerate()
+                .take(idx + 5)
+                .skip(idx.saturating_sub(4))
+            {
+                weight += w as f64;
+                sum += w as f64 * (20. * i as f64 + 1_997.379_408_437_619);
+            }
+            f0.push((10. * (sum / weight / 1200.).exp2()) as f32);
+        }
+        Ok((f0, conf))
     }
 }

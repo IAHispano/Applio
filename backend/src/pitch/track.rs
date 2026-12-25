@@ -111,17 +111,35 @@ impl PitchTracker {
     }
 
     pub fn extract(&mut self, audio: &[f32]) -> Result<Vec<f32>> {
+        Ok(self.extract_with_conf(audio)?.0)
+    }
+
+    /// Extract 100 Hz pitch (Hz) alongside continuous voicing confidence `[0, 1]`.
+    pub fn extract_with_conf(&mut self, audio: &[f32]) -> Result<(Vec<f32>, Vec<f32>)> {
         ensure!(!audio.is_empty(), "no audio for pitch extraction");
         #[cfg(cuda_graphs)]
         let _stream = self.side.as_mut().map(|side| side.enter());
         let mut tracks = Vec::new();
+        let mut confs: Vec<Vec<f32>> = Vec::new();
         for model in &mut self.models {
-            let values = match model {
-                Predictor::Swift(sw) => sw.infer(audio, 0.5)?,
-                Predictor::Fcpe(fc) => windows(audio, |x| fc.infer(x, 0.006))?,
-                Predictor::Crepe(cr) => windows(audio, |x| cr.infer(x))?,
+            let (values, conf) = match model {
+                Predictor::Swift(sw) => {
+                    let v = sw.infer(audio, 0.5)?;
+                    let c = v.iter().map(|&f| if f > 1.0 { 1.0 } else { 0.0 }).collect();
+                    (v, c)
+                }
+                Predictor::Fcpe(fc) => {
+                    let v = windows(audio, |x| fc.infer(x, 0.006))?;
+                    let c = v.iter().map(|&f| if f > 1.0 { 1.0 } else { 0.0 }).collect();
+                    (v, c)
+                }
+                Predictor::Crepe(cr) => {
+                    let v = windows(audio, |x| cr.infer(x))?;
+                    let c = v.iter().map(|&f| if f > 1.0 { 1.0 } else { 0.0 }).collect();
+                    (v, c)
+                }
                 Predictor::Rmvpe(rm) => {
-                    let mut normal = windows(audio, |x| rm.infer(x, 0.03))?;
+                    let (mut normal, conf) = windows_pair(audio, |x| rm.infer_with_conf(x, 0.03))?;
                     if let Some(cfg) = &self.high {
                         let guide = windows(audio, |x| {
                             let slower = audio::resample(x, 16000, 32000);
@@ -136,7 +154,7 @@ impl PitchTracker {
                             *v = cfg.correct(*v, g);
                         }
                     }
-                    normal
+                    (normal, conf)
                 }
             };
             ensure!(
@@ -144,9 +162,10 @@ impl PitchTracker {
                 "non-finite F0 estimate"
             );
             tracks.push(values);
+            confs.push(conf);
         }
         if tracks.len() == 1 {
-            return Ok(tracks.pop().unwrap());
+            return Ok((tracks.pop().unwrap(), confs.pop().unwrap()));
         }
         let n = tracks
             .iter()
@@ -154,14 +173,18 @@ impl PitchTracker {
             .min()
             .context("missing pitch model")?;
         let mut frame = vec![0.; tracks.len()];
-        Ok((0..n)
+        let f0 = (0..n)
             .map(|i| {
                 for (dest, track) in frame.iter_mut().zip(&tracks) {
                     *dest = track[i]
                 }
                 median(&mut frame)
             })
-            .collect())
+            .collect();
+        let conf = (0..n)
+            .map(|i| confs.iter().map(|c| c[i]).sum::<f32>() / confs.len().max(1) as f32)
+            .collect();
+        Ok((f0, conf))
     }
 
     pub fn for_conversion(&mut self, x: &[f32], tuning: Tuning) -> Result<Vec<f32>> {
@@ -171,6 +194,10 @@ impl PitchTracker {
     }
 
     pub(crate) fn normalized_pitch(&mut self, x: &[f32]) -> Result<Vec<f32>> {
+        Ok(self.normalized_pitch_with_conf(x)?.0)
+    }
+
+    pub(crate) fn normalized_pitch_with_conf(&mut self, x: &[f32]) -> Result<(Vec<f32>, Vec<f32>)> {
         let mut levels: Vec<_> = x.iter().map(|x| x.abs()).collect();
         let pos = (levels.len().saturating_sub(1)) as f64 * 0.999;
         let i = pos.floor() as usize;
@@ -180,11 +207,47 @@ impl PitchTracker {
         let scale = *v + (next - *v) * pos.fract() as f32;
         drop(levels);
         if scale > 0. {
-            self.extract(&x.iter().map(|v| v / scale).collect::<Vec<_>>())
+            self.extract_with_conf(&x.iter().map(|v| v / scale).collect::<Vec<_>>())
         } else {
-            self.extract(x)
+            self.extract_with_conf(x)
         }
     }
+}
+
+fn windows_pair(
+    audio: &[f32],
+    mut infer: impl FnMut(&[f32]) -> Result<(Vec<f32>, Vec<f32>)>,
+) -> Result<(Vec<f32>, Vec<f32>)> {
+    const N: usize = 1000;
+    const H: usize = 160;
+    const PAD: usize = 100;
+    if audio.len() <= N * H {
+        return infer(audio);
+    }
+    let count = audio.len() / H + 1;
+    let mut f0_out = Vec::with_capacity(count);
+    let mut conf_out = Vec::with_capacity(count);
+    for start in (0..count - 1).step_by(N) {
+        let end = if start + N >= count - 1 {
+            count
+        } else {
+            start + N
+        };
+        let left = start.saturating_sub(PAD);
+        let right = ((end + PAD) * H).min(audio.len());
+        let (values, confs) = infer(&audio[left * H..right])?;
+        f0_out.extend_from_slice(
+            values
+                .get(start - left..end - left)
+                .context("F0 window is too short")?,
+        );
+        conf_out.extend_from_slice(
+            confs
+                .get(start - left..end - left)
+                .context("VUV window is too short")?,
+        );
+    }
+    Ok((f0_out, conf_out))
 }
 
 /// Ten seconds plus one second of context at each internal boundary. The

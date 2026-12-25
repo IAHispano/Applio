@@ -131,6 +131,7 @@ dependencies = [
  "directories",
  "half",
  "hound",
+ "hsvc",
  "libloading 0.9.1",
  "msedge-tts",
  "ort",
@@ -1090,6 +1091,19 @@ name = "hound"
 version = "3.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
+
+[[package]]
+name = "hsvc"
+version = "5.0.0"
+source = "git+https://github.com/IAHispano/HSVC?branch=rust#130b43201a8be6aa5f4c86d3ac7ba96c7d98c6cd"
+dependencies = [
+ "anyhow",
+ "byteorder",
+ "serde",
+ "serde_json",
+ "tch",
+ "zip 2.6.1",
+]
 
 [[package]]
 name = "http"

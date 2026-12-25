@@ -108,7 +108,11 @@ pub fn inspect(path: &Path) -> Result<Value> {
     let meta = metadata(path)?;
     let side = settings::read_object(&path.with_file_name("model_info.json")).unwrap_or_default();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let mut fields = json!({"architecture":"RVC"});
+    let is_hsvc = meta["architecture"]
+        .as_str()
+        .is_some_and(|a| a.eq_ignore_ascii_case("hsvc"))
+        || meta["hsvc_config"].is_object();
+    let mut fields = json!({"architecture": if is_hsvc { "HSVC" } else { "RVC" }});
     for (key, fallback) in [
         ("model_name", stem.as_ref()),
         ("author", "None"),
@@ -116,9 +120,12 @@ pub fn inspect(path: &Path) -> Result<Value> {
         ("step", "None"),
         ("sr", "None"),
         ("f0", "None"),
-        ("version", "v2"),
-        ("vocoder", "HiFi-GAN"),
-        ("embedder_model", "contentvec"),
+        ("version", if is_hsvc { "v5" } else { "v2" }),
+        ("vocoder", if is_hsvc { "HSVC" } else { "HiFi-GAN" }),
+        (
+            "embedder_model",
+            if is_hsvc { "spin-v2" } else { "contentvec" },
+        ),
         ("creation_date", "None"),
         ("model_hash", "None"),
         ("dataset_length", "None"),

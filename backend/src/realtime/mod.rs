@@ -130,6 +130,7 @@ impl StreamOptions {
 struct History {
     wave: Vec<f32>,
     pitch: Vec<f32>,
+    vuv: Vec<f32>,
     formant: Formant,
     vad: Option<vad::VoiceActivity>,
     sola: sola::Sola,
@@ -142,6 +143,7 @@ impl History {
         Self {
             wave: vec![0.; n * 160],
             pitch: vec![0.; n + 1],
+            vuv: vec![0.; n + 1],
             formant: Formant::new(16000),
             vad: cfg.vad(),
             sola: sola::Sola::new(cfg.fade(), cfg.search()),
@@ -165,11 +167,21 @@ impl History {
             _ => window,
         }
         .min(self.wave.len());
-        let mut track = tracker.extract(&self.wave[self.wave.len() - n..])?;
-        self.store_pitch(&mut track, size, &converter.options);
+        let (mut track, conf) = tracker.extract_with_conf(&self.wave[self.wave.len() - n..])?;
+        self.store_pitch_with_conf(&mut track, Some(&conf), size, &converter.options);
         Ok(())
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     fn store_pitch(&mut self, track: &mut [f32], size: usize, options: &Options) {
+        self.store_pitch_with_conf(track, None, size, options);
+    }
+    fn store_pitch_with_conf(
+        &mut self,
+        track: &mut [f32],
+        conf: Option<&[f32]>,
+        size: usize,
+        options: &Options,
+    ) {
         options.tuning().apply(track);
         let fresh = if track.len() > 4 {
             &track[3..track.len() - 1]
@@ -180,6 +192,17 @@ impl History {
         let offset = self.pitch.len() - m;
         self.pitch.copy_within(size / 160.., 0);
         self.pitch[offset..].copy_from_slice(&fresh[fresh.len() - m..]);
+        self.vuv.copy_within(size / 160.., 0);
+        if let Some(c) = conf {
+            let fresh_c = if c.len() > 4 { &c[3..c.len() - 1] } else { c };
+            let mc = fresh_c.len().min(self.vuv.len());
+            let off_c = self.vuv.len() - mc;
+            self.vuv[off_c..].copy_from_slice(&fresh_c[fresh_c.len() - mc..]);
+        } else {
+            for (dst, &hz) in self.vuv[offset..].iter_mut().zip(&self.pitch[offset..]) {
+                *dst = if hz > 1.0 { 1.0 } else { 0.0 };
+            }
+        }
     }
 }
 
@@ -265,6 +288,7 @@ impl Stream {
         } else if silence {
             h.wave.fill(0.);
             h.pitch.fill(0.);
+            h.vuv.fill(0.);
             h.sola.silence(block.len())
         } else {
             h.push(&x);
@@ -285,17 +309,24 @@ impl Stream {
             let frame_count = h.wave.len() / 160;
             let skip = cfg.skip();
             let track = &h.pitch[h.pitch.len() - frame_count..];
-            let mut y =
-                self.converter
-                    .stream_window(&h.wave, track, skip as i64, encoded.as_ref())?;
+            let vuv = &h.vuv[h.vuv.len() - frame_count..];
+            let mut y = self.converter.stream_window(
+                &h.wave,
+                track,
+                Some(vuv),
+                skip as i64,
+                encoded.as_ref(),
+            )?;
             let rate = self.converter.voice.rate();
-            audio::blend_rms(
-                &h.wave[skip * 160..],
-                16000,
-                &mut y,
-                rate,
-                self.converter.options.volume_envelope,
-            );
+            if !matches!(self.converter.voice, crate::infer::Voice::Hsvc(_)) {
+                audio::blend_rms(
+                    &h.wave[skip * 160..],
+                    16000,
+                    &mut y,
+                    rate,
+                    self.converter.options.volume_envelope,
+                );
+            }
             if rate != cfg.audio_sample_rate {
                 y = h.up.process(&y);
             }

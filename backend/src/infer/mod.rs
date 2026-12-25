@@ -1,4 +1,5 @@
 //! Shared model session and offline conversion.
+mod hsvc;
 mod options;
 use crate::{
     audio::{self, Audio, Cleanup, Formant},
@@ -10,6 +11,7 @@ use crate::{
     resources, settings,
 };
 use anyhow::{Context, Result, ensure};
+pub use hsvc::HsvcVoice;
 pub use options::{Format, Options, Stage};
 use std::path::{Path, PathBuf};
 use tch::{Device, Tensor};
@@ -20,6 +22,7 @@ pub enum Voice {
     Torch(Box<Synthesizer>),
     Hybrid(Box<Hybrid>),
     Onnx(Box<Onnx>),
+    Hsvc(Box<HsvcVoice>),
 }
 impl Voice {
     pub fn load(path: &Path, device: Device) -> Result<Self> {
@@ -28,6 +31,8 @@ impl Voice {
             .is_some_and(|s| s.eq_ignore_ascii_case("onnx"))
         {
             Ok(Self::Onnx(Box::new(Onnx::load(path, device)?)))
+        } else if ::hsvc::is_hsvc_checkpoint(path) {
+            Ok(Self::Hsvc(Box::new(HsvcVoice::load(path, device)?)))
         } else {
             Ok(Self::Torch(Box::new(Synthesizer::load(path, device)?)))
         }
@@ -37,13 +42,14 @@ impl Voice {
             Self::Torch(n) => n.config.sr as u32,
             Self::Onnx(n) => n.rate,
             Self::Hybrid(n) => n.network.config.sr as u32,
+            Self::Hsvc(n) => n.rate(),
         }
     }
     pub fn f0(&self) -> bool {
         match self {
             Self::Torch(n) => n.config.f0,
             Self::Onnx(n) => n.f0,
-            Self::Hybrid(_) => true,
+            Self::Hybrid(_) | Self::Hsvc(_) => true,
         }
     }
     pub fn v1(&self) -> bool {
@@ -51,6 +57,13 @@ impl Voice {
             Self::Torch(n) => n.config.model.text_enc_hidden_dim == 256,
             Self::Onnx(n) => n.v1,
             Self::Hybrid(n) => n.network.config.model.text_enc_hidden_dim == 256,
+            Self::Hsvc(_) => false,
+        }
+    }
+    pub fn preferred_embedder(&self) -> Option<&str> {
+        match self {
+            Self::Hsvc(n) => Some(n.embedder_model()),
+            _ => None,
         }
     }
     fn render_file(
@@ -104,6 +117,7 @@ impl Voice {
             Self::Torch(n) => n.infer(x, coarse, fine, sid, skip),
             Self::Onnx(n) => n.infer(x, coarse, fine, sid, skip),
             Self::Hybrid(n) => n.infer(x, coarse, fine, sid, skip),
+            Self::Hsvc(_) => anyhow::bail!("HSVC uses render_window directly"),
         }
     }
 }
@@ -119,6 +133,7 @@ struct StreamGraphs {
 struct Analysis {
     wave: Vec<f32>,
     pitch: Option<Vec<f32>>,
+    vuv: Option<Vec<f32>>,
     features: Tensor,
 }
 
@@ -173,10 +188,29 @@ fn index_stamp(options: &Options) -> Result<Option<(PathBuf, u64, std::time::Sys
     }))
 }
 impl Converter {
+    fn resolve_embedder_name(voice: &Voice, requested: &str) -> String {
+        if let Some(preferred) = voice.preferred_embedder()
+            && !requested.eq_ignore_ascii_case("custom")
+            && !requested.eq_ignore_ascii_case(preferred)
+        {
+            eprintln!(
+                "[HSVC] Auto-selecting checkpoint embedder '{preferred}' (overriding '{requested}' to prevent feature mismatch)."
+            );
+            return preferred.to_owned();
+        }
+        requested.to_owned()
+    }
+
     pub fn new(options: Options, device: Device, purpose: Purpose) -> Result<Self> {
         options.validate()?;
-        let voice = Voice::from_options(&options, device)?;
+        let mut voice = Voice::from_options(&options, device)?;
         voice.validate_speaker(options.sid)?;
+        if let Voice::Hsvc(h) = &mut voice {
+            h.sync_reference(
+                options.hsvc_ref_audio.as_deref(),
+                options.hsvc_ref_encoder.as_deref(),
+            )?;
+        }
         let index = if options.index_rate > 0. {
             load_index(options.index_path.as_deref())?
         } else {
@@ -187,11 +221,11 @@ impl Converter {
         } else {
             None
         };
-        let path = resources::embedder(
-            &options.embedder_model,
-            options.embedder_model_custom.as_deref(),
-        )?;
+        let embedder_name = Self::resolve_embedder_name(&voice, &options.embedder_model);
+        let path = resources::embedder(&embedder_name, options.embedder_model_custom.as_deref())?;
         let embedder = Hubert::load(path, device)?;
+        let mut options = options;
+        options.embedder_model = embedder_name;
         Ok(Self {
             analysis: None,
             graphs: (matches!(purpose, Purpose::Realtime)
@@ -223,7 +257,7 @@ impl Converter {
         let device = self.device;
         let voice_stamp = stamp(&options.pth_path);
         let index_stamp = index_stamp(&options)?;
-        let voice = (options.pth_path != old.pth_path
+        let mut voice = (options.pth_path != old.pth_path
             || self.voice_stamp != voice_stamp
             || options.inference_engine != old.inference_engine
             || options.onnx_precision != old.onnx_precision)
@@ -231,6 +265,7 @@ impl Converter {
             .transpose()?;
         let next = voice.as_ref().unwrap_or(&self.voice);
         next.validate_speaker(options.sid)?;
+        let resolved_embedder = Self::resolve_embedder_name(next, &options.embedder_model);
         let enable_index = options.index_rate > 0.;
         let index = if enable_index
             && (old.index_path != options.index_path
@@ -254,19 +289,22 @@ impl Converter {
         } else {
             None
         };
-        let embedder = if old.embedder_model != options.embedder_model
+        let embedder = if old.embedder_model != resolved_embedder
             || old.embedder_model_custom != options.embedder_model_custom
         {
             Some(Hubert::load(
-                resources::embedder(
-                    &options.embedder_model,
-                    options.embedder_model_custom.as_deref(),
-                )?,
+                resources::embedder(&resolved_embedder, options.embedder_model_custom.as_deref())?,
                 device,
             )?)
         } else {
             None
         };
+        if let Some(Voice::Hsvc(h)) = &mut voice {
+            h.sync_reference(
+                options.hsvc_ref_audio.as_deref(),
+                options.hsvc_ref_encoder.as_deref(),
+            )?;
+        }
         if voice.is_some() || embedder.is_some() || predictor.is_some() {
             self.analysis = None;
         }
@@ -277,6 +315,11 @@ impl Converter {
         }
         if let Some(v) = voice {
             self.voice = v;
+        } else if let Voice::Hsvc(h) = &mut self.voice {
+            h.sync_reference(
+                options.hsvc_ref_audio.as_deref(),
+                options.hsvc_ref_encoder.as_deref(),
+            )?;
         }
         if let Some(v) = index {
             self.stream_index = if matches!(purpose, Purpose::Realtime) {
@@ -295,6 +338,8 @@ impl Converter {
         }
         self.voice_stamp = voice_stamp;
         self.index_stamp = index_stamp;
+        let mut options = options;
+        options.embedder_model = resolved_embedder;
         self.options = options;
         Ok(())
     }
@@ -302,16 +347,17 @@ impl Converter {
     /// Convert one contiguous 16 kHz window. The caller owns context padding
     /// and maps pitch frames onto the same 10 ms clock.
     pub fn segment(&mut self, x: &[f32], track: Option<&[f32]>, skip: i64) -> Result<Vec<f32>> {
-        self.window(x, track, skip, Window::Segment)
+        self.window(x, track, None, skip, Window::Segment)
     }
     pub(crate) fn stream_window(
         &mut self,
         x: &[f32],
         track: &[f32],
+        vuv: Option<&[f32]>,
         skip: i64,
         encoded: Option<&Tensor>,
     ) -> Result<Vec<f32>> {
-        self.window(x, Some(track), skip, Window::Stream(encoded))
+        self.window(x, Some(track), vuv, skip, Window::Stream(encoded))
     }
     #[cfg(cuda_graphs)]
     pub(crate) fn stream_features(&mut self, x: &[f32]) -> Result<Tensor> {
@@ -333,6 +379,7 @@ impl Converter {
         &mut self,
         x: &[f32],
         track: Option<&[f32]>,
+        vuv_track: Option<&[f32]>,
         skip: i64,
         mode: Window<'_>,
     ) -> Result<Vec<f32>> {
@@ -409,6 +456,39 @@ impl Converter {
         } else {
             (None, None)
         };
+        if let Voice::Hsvc(hsvc_voice) = &self.voice {
+            let f0_vals = track
+                .context("missing F0")?
+                .get(..frames as usize)
+                .context("F0 shorter than features")?;
+            let fallback_vuv: Vec<f32>;
+            let vuv_vals = match vuv_track.and_then(|v| v.get(..frames as usize)) {
+                Some(v) => v,
+                None => {
+                    fallback_vuv = f0_vals
+                        .iter()
+                        .map(|&f| if f > 1.0 { 1.0 } else { 0.0 })
+                        .collect();
+                    &fallback_vuv
+                }
+            };
+            let out = hsvc_voice.render_window(
+                &feats,
+                x,
+                f0_vals,
+                vuv_vals,
+                p.sid,
+                skip,
+                streaming,
+                matches!(mode, Window::File(_)),
+            )?;
+            let samples = Vec::<f32>::try_from(out.to_device(Device::Cpu).flatten(0, -1))?;
+            ensure!(
+                samples.iter().all(|v| v.is_finite()),
+                "HSVC voice produced non-finite samples"
+            );
+            return Ok(samples);
+        }
         // Preserve the Python worker's float32 rate rounding for the crop.
         let skip = if streaming {
             (frames as f64 * (1. - ((frames - skip) as f32 / frames as f32) as f64)) as i64
@@ -479,18 +559,21 @@ impl Converter {
                 .as_ref()
                 .is_none_or(PitchTracker::deterministic);
         let cached = self.analysis.take().filter(|a| cacheable && a.wave == wave);
-        let (mut track, features) = if let Some(a) = cached {
-            (a.pitch, Some(a.features))
+        let (mut track, vuv, features) = if let Some(a) = cached {
+            (a.pitch, a.vuv, Some(a.features))
         } else {
-            let pitch = self
-                .predictor
-                .as_mut()
-                .map(|tracker| tracker.normalized_pitch(&padded))
-                .transpose()?;
+            let (pitch, vuv) = match self.predictor.as_mut() {
+                Some(tracker) => {
+                    let (f0, conf) = tracker.normalized_pitch_with_conf(&padded)?;
+                    (Some(f0), Some(conf))
+                }
+                None => (None, None),
+            };
             let features = cacheable.then(|| self.encode(&padded, false)).transpose()?;
-            (pitch, features)
+            (pitch, vuv, features)
         };
         let original = features.as_ref().and_then(|_| track.clone());
+        let original_vuv = features.as_ref().and_then(|_| vuv.clone());
         if let Some(hz) = &mut track {
             p.tuning().apply(hz);
         }
@@ -500,14 +583,18 @@ impl Converter {
         for end in cuts.into_iter().chain(std::iter::once(wave.len())) {
             let right = (end + 2 * PAD + HOP).min(padded.len());
             let hz = track.as_ref().map(|values| &values[start / HOP..]);
+            let conf = vuv.as_ref().map(|values| &values[start / HOP..]);
             let mode = Window::File(features.as_ref());
-            output.extend(self.window(&padded[start..right], hz, 0, mode)?);
+            output.extend(self.window(&padded[start..right], hz, conf, 0, mode)?);
             start = end;
         }
-        audio::blend_rms(&wave, 16000, &mut output, rate, p.volume_envelope);
+        if !matches!(self.voice, Voice::Hsvc(_)) {
+            audio::blend_rms(&wave, 16000, &mut output, rate, p.volume_envelope);
+        }
         self.analysis = features.map(|features| Analysis {
             wave,
             pitch: original,
+            vuv: original_vuv,
             features,
         });
         audio::limit(&mut output, 0.99);
@@ -638,7 +725,13 @@ impl Voice {
                 .filter(|s| !s.is_empty()),
             _ => anyhow::bail!("unknown inference engine"),
         };
-        let voice = if let Some(request) = requested
+        let voice = if !path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("onnx"))
+            && ::hsvc::is_hsvc_checkpoint(&path)
+        {
+            Voice::Hsvc(Box::new(HsvcVoice::load(&path, device)?))
+        } else if let Some(request) = requested
             && !path
                 .extension()
                 .is_some_and(|s| s.eq_ignore_ascii_case("onnx"))
@@ -662,6 +755,7 @@ impl Voice {
                 .as_i64()
                 .filter(|n| *n > 0)
                 .unwrap_or(i64::MAX),
+            Voice::Hsvc(model) => model.num_speakers(),
         };
         ensure!(
             (0..n).contains(&sid),

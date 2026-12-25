@@ -89,6 +89,12 @@ pub struct Options {
     /// Optional output sample rate, after synthesis.
     #[arg(long, default_value_t = 0)]
     pub resample_sr: u32,
+    /// Optional reference audio file for HSVC V5 One-Shot / vocal-color timbre cloning.
+    #[arg(long)]
+    pub hsvc_ref_audio: Option<PathBuf>,
+    /// Optional HSVCReferenceEncoder checkpoint (.pth) for HSVC V5 One-Shot mode.
+    #[arg(long)]
+    pub hsvc_ref_encoder: Option<PathBuf>,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -118,6 +124,8 @@ impl Default for Options {
             decoder_fp16: false,
             inference_engine: None,
             onnx_precision: "auto".into(),
+            hsvc_ref_audio: None,
+            hsvc_ref_encoder: None,
         }
     }
 }
