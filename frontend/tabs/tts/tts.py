@@ -188,8 +188,16 @@ def tts_tab():
                 visible=False,
             )
             with gr.Row():
-                hstts_language = gr.Dropdown(label=i18n("Native TTS Language"), interactive=True)
-                hstts_speaker = gr.Dropdown(label=i18n("Native Speaker"), interactive=True)
+                hstts_language = gr.Dropdown(
+                    label=i18n("Native TTS Language"),
+                    interactive=True,
+                    allow_custom_value=True,
+                )
+                hstts_speaker = gr.Dropdown(
+                    label=i18n("Native Speaker"),
+                    interactive=True,
+                    allow_custom_value=True,
+                )
             hstts_steps = gr.Slider(
                 minimum=4,
                 maximum=32,

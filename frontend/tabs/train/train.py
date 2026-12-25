@@ -534,7 +534,7 @@ def train_tab():
                         info=i18n(
                             "Specify the number of GPUs you wish to utilize for extracting by entering them separated by hyphens (-)."
                         ),
-                        placeholder=i18n("0 to âˆž separated by -"),
+                        placeholder=i18n("0 to ∞ separated by -"),
                         value=str(get_number_of_gpus()),
                         interactive=True,
                     )
