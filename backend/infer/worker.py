@@ -280,7 +280,9 @@ def run_worker():
                         pth_path=params.get("pthPath", "") or "",
                         index_path=params.get("indexPath", "") or "",
                         f0_autotune=to_bool(params.get("f0Autotune", False)),
-                        f0_autotune_strength=float(params.get("f0AutotuneStrength", 1.0)),
+                        f0_autotune_strength=float(
+                            params.get("f0AutotuneStrength", 1.0)
+                        ),
                         proposed_pitch=to_bool(params.get("proposedPitch", False)),
                         proposed_pitch_threshold=float(
                             params.get("proposedPitchThreshold", 155.0)
@@ -300,7 +302,9 @@ def run_worker():
                         hstts_ref_audio=params.get("hsttsRefAudio") or None,
                         hstts_ref_encoder=params.get("hsttsRefEncoder") or None,
                         hstts_steps=int(params.get("hsttsSteps") or 12),
-                        hsvc_auto_gain=to_bool(params.get("hsvcAutoGain"), default=True),
+                        hsvc_auto_gain=to_bool(
+                            params.get("hsvcAutoGain"), default=True
+                        ),
                         hsvc_clarity=to_bool(params.get("hsvcClarity"), default=True),
                     )
                     sys.stdout.flush()
@@ -354,7 +358,9 @@ def run_worker():
                     )
                     kwargs = map_params(params, output_tts_path, output_rvc_path)
                     kwargs["cleanup_stage"] = "output"
-                    if expected_architecture and not kwargs.get("expected_architecture"):
+                    if expected_architecture and not kwargs.get(
+                        "expected_architecture"
+                    ):
                         kwargs["expected_architecture"] = expected_architecture
                     vc.convert_audio(**kwargs)
                     export_format = kwargs.get("export_format", "WAV")

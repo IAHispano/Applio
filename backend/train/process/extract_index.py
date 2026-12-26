@@ -24,9 +24,16 @@ has_legacy_npy = os.path.isdir(legacy_feature_dir) and bool(
     glob.glob(os.path.join(legacy_feature_dir, "*.npy"))
 )
 use_hsvc_npz = has_hsvc_npz
-if has_hsvc_npz and has_legacy_npy and os.path.isfile(hsvc_manifest_path) and os.path.isfile(legacy_filelist_path):
+if (
+    has_hsvc_npz
+    and has_legacy_npy
+    and os.path.isfile(hsvc_manifest_path)
+    and os.path.isfile(legacy_filelist_path)
+):
     try:
-        if os.path.getmtime(legacy_filelist_path) > os.path.getmtime(hsvc_manifest_path):
+        if os.path.getmtime(legacy_filelist_path) > os.path.getmtime(
+            hsvc_manifest_path
+        ):
             use_hsvc_npz = False
     except OSError:
         pass

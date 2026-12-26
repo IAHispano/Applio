@@ -42,15 +42,11 @@ sup_audioext = {
 }
 
 # Custom Pretraineds
-pretraineds_custom_path = os.path.join(
-    now_dir, "models", "pretraineds", "custom"
-)
+pretraineds_custom_path = os.path.join(now_dir, "models", "pretraineds", "custom")
 
 pretraineds_custom_path_relative = os.path.relpath(pretraineds_custom_path, now_dir)
 
-custom_embedder_root = os.path.join(
-    now_dir, "models", "embedders", "embedders_custom"
-)
+custom_embedder_root = os.path.join(now_dir, "models", "embedders", "embedders_custom")
 custom_embedder_root_relative = os.path.relpath(custom_embedder_root, now_dir)
 
 os.makedirs(custom_embedder_root, exist_ok=True)
@@ -426,7 +422,9 @@ def train_tab():
                 return run_hsvc_prepare_script(
                     model_name=m_name,
                     dataset_path=d_path,
-                    sample_rate=("auto" if str(sr_val).strip().lower() == "auto" else int(sr_val)),
+                    sample_rate=(
+                        "auto" if str(sr_val).strip().lower() == "auto" else int(sr_val)
+                    ),
                     cpu_cores=int(cores_val),
                     gpu=str(gpu_val),
                     cut_preprocess=cut_val,
@@ -496,7 +494,9 @@ def train_tab():
                 sampling_rate = gr.Dropdown(
                     filterable=False,
                     label=i18n("Sampling Rate"),
-                    info=i18n("Target audio sampling rate ('auto' on HSVC detects true voice bandwidth and adapts natively in 16-48 kHz)."),
+                    info=i18n(
+                        "Target audio sampling rate ('auto' on HSVC detects true voice bandwidth and adapts natively in 16-48 kHz)."
+                    ),
                     choices=["32000", "40000", "48000"],
                     value="40000",
                     allow_custom_value=True,
@@ -676,7 +676,9 @@ def train_tab():
                 hsvc_embedder_model = gr.Dropdown(
                     filterable=False,
                     label=i18n("HSVC Embedder"),
-                    info=i18n("Content encoder (spin-v2 matches HSVC-Base-48k V5 pretrained weights; recommended inference index_rate=0.30)."),
+                    info=i18n(
+                        "Content encoder (spin-v2 matches HSVC-Base-48k V5 pretrained weights; recommended inference index_rate=0.30)."
+                    ),
                     choices=["spin-v2", "contentvec", "custom"],
                     value="spin-v2",
                     interactive=True,
@@ -703,104 +705,106 @@ def train_tab():
 
     # Extract section (RVC only; HSVC extracts features in Step 2 single-pass)
     with gr.Column(visible=True) as extract_section:
-      with step_card(
-          3,
-          "Extract Features",
-          i18n,
-          description="Extract pitch and embeddings used for training.",
-      ):
-        with gr.Row():
-            f0_method = gr.Dropdown(
-                filterable=False,
-                label=i18n("Pitch extraction algorithm"),
+        with step_card(
+            3,
+            "Extract Features",
+            i18n,
+            description="Extract pitch and embeddings used for training.",
+        ):
+            with gr.Row():
+                f0_method = gr.Dropdown(
+                    filterable=False,
+                    label=i18n("Pitch extraction algorithm"),
+                    info=i18n(
+                        "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."
+                    ),
+                    choices=[
+                        "crepe",
+                        "rmvpe",
+                        # "fcpe"
+                    ],
+                    value="rmvpe",
+                    interactive=True,
+                )
+
+                embedder_model = gr.Dropdown(
+                    filterable=False,
+                    label=i18n("Embedder Model"),
+                    info=i18n("Model used for learning speaker embedding."),
+                    choices=[
+                        "contentvec",
+                        # "spin",
+                        "spin-v2",
+                        # "chinese-hubert-base",
+                        # "japanese-hubert-base",
+                        # "korean-hubert-base",
+                        "custom",
+                    ],
+                    value="contentvec",
+                    interactive=True,
+                )
+            include_mutes = gr.Slider(
+                0,
+                10,
+                2,
+                step=1,
+                label=i18n("Silent training files"),
                 info=i18n(
-                    "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."
+                    "Adding several silent files to the training set enables the model to handle pure silence in inferred audio files. Select 0 if your dataset is clean and already contains segments of pure silence."
                 ),
-                choices=[
-                    "crepe",
-                    "rmvpe",
-                    # "fcpe"
-                ],
-                value="rmvpe",
+                value=True,
                 interactive=True,
             )
+            with gr.Row(visible=False) as embedder_custom:
+                with gr.Accordion(i18n("Custom Embedder"), open=True):
+                    with gr.Row():
+                        embedder_model_custom = gr.Dropdown(
+                            label=i18n("Select Custom Embedder"),
+                            choices=path_choices(refresh_embedders_folders()),
+                            interactive=True,
+                            allow_custom_value=True,
+                        )
+                        refresh_embedders_button = gr.Button(i18n("Refresh embedders"))
+                    folder_name_input = gr.Textbox(
+                        label=i18n("Folder Name"), interactive=True
+                    )
+                    with gr.Row():
+                        bin_file_upload = gr.File(
+                            label=i18n("Upload .bin"), type="filepath", interactive=True
+                        )
+                        config_file_upload = gr.File(
+                            label=i18n("Upload .json"),
+                            type="filepath",
+                            interactive=True,
+                        )
+                    move_files_button = gr.Button(
+                        i18n("Move files to custom embedder folder")
+                    )
 
-            embedder_model = gr.Dropdown(
-                filterable=False,
-                label=i18n("Embedder Model"),
-                info=i18n("Model used for learning speaker embedding."),
-                choices=[
-                    "contentvec",
-                    # "spin",
-                    "spin-v2",
-                    # "chinese-hubert-base",
-                    # "japanese-hubert-base",
-                    # "korean-hubert-base",
-                    "custom",
-                ],
-                value="contentvec",
-                interactive=True,
+            extract_output_info = gr.Textbox(
+                label=i18n("Feature extraction output"),
+                info=i18n("The output information will be displayed here."),
+                value="",
+                max_lines=8,
+                interactive=False,
             )
-        include_mutes = gr.Slider(
-            0,
-            10,
-            2,
-            step=1,
-            label=i18n("Silent training files"),
-            info=i18n(
-                "Adding several silent files to the training set enables the model to handle pure silence in inferred audio files. Select 0 if your dataset is clean and already contains segments of pure silence."
-            ),
-            value=True,
-            interactive=True,
-        )
-        with gr.Row(visible=False) as embedder_custom:
-            with gr.Accordion(i18n("Custom Embedder"), open=True):
-                with gr.Row():
-                    embedder_model_custom = gr.Dropdown(
-                        label=i18n("Select Custom Embedder"),
-                        choices=path_choices(refresh_embedders_folders()),
-                        interactive=True,
-                        allow_custom_value=True,
-                    )
-                    refresh_embedders_button = gr.Button(i18n("Refresh embedders"))
-                folder_name_input = gr.Textbox(
-                    label=i18n("Folder Name"), interactive=True
-                )
-                with gr.Row():
-                    bin_file_upload = gr.File(
-                        label=i18n("Upload .bin"), type="filepath", interactive=True
-                    )
-                    config_file_upload = gr.File(
-                        label=i18n("Upload .json"), type="filepath", interactive=True
-                    )
-                move_files_button = gr.Button(
-                    i18n("Move files to custom embedder folder")
-                )
-
-        extract_output_info = gr.Textbox(
-            label=i18n("Feature extraction output"),
-            info=i18n("The output information will be displayed here."),
-            value="",
-            max_lines=8,
-            interactive=False,
-        )
-        extract_button = gr.Button(i18n("Extract Features"), variant="primary")
-        extract_button.click(
-            fn=_extract_with_toast,
-            inputs=[
-                queue_state,
-                model_name,
-                f0_method,
-                cpu_cores,
-                gpu,
-                sampling_rate,
-                embedder_model,
-                embedder_model_custom,
-                include_mutes,
-            ],
-            outputs=[extract_output_info],
-            **queue_options,
-        )
+            extract_button = gr.Button(i18n("Extract Features"), variant="primary")
+            extract_button.click(
+                fn=_extract_with_toast,
+                inputs=[
+                    queue_state,
+                    model_name,
+                    f0_method,
+                    cpu_cores,
+                    gpu,
+                    sampling_rate,
+                    embedder_model,
+                    embedder_model_custom,
+                    include_mutes,
+                ],
+                outputs=[extract_output_info],
+                **queue_options,
+            )
 
     # Training section
     with step_card(
@@ -1106,7 +1110,11 @@ def train_tab():
                         )
                     ),
                     gr.update(
-                        choices=["active_rms", "none", "post"] if is_native else ["none", "pre", "post"],
+                        choices=(
+                            ["active_rms", "none", "post"]
+                            if is_native
+                            else ["none", "pre", "post"]
+                        ),
                         value="active_rms" if is_native else "post",
                     ),
                     gr.update(value=6.0 if is_native else 3.0),

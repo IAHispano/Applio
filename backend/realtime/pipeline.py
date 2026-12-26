@@ -17,7 +17,11 @@ class CudaGraphCaptureError(RuntimeError):
     """The service must restart before it can safely use eager CUDA inference."""
 
 
-from backend.realtime.utils.torch import circular_write, AudioProcessorTorch, IndexWrapper
+from backend.realtime.utils.torch import (
+    circular_write,
+    AudioProcessorTorch,
+    IndexWrapper,
+)
 from backend.realtime.utils.fcpe import RealtimeMel, local_decoder
 from backend.configs.config import inference_config
 from backend.infer.pipeline import Autotune
@@ -104,7 +108,10 @@ class RealtimeVoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
-            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_disc":
+            if (
+                isinstance(self.cpt, dict)
+                and self.cpt.get("architecture") == "hsvc_disc"
+            ):
                 raise ValueError(
                     "Selected checkpoint is an HSVC discriminator (*_d.pth), not a generator model. "
                     "Please select the generator .pth file instead."
@@ -115,8 +122,10 @@ class RealtimeVoiceConverter:
             if is_hsvc_checkpoint(self.cpt):
                 engine = require_hsvc()
                 self.checkpoint_embedder = self.cpt.get("embedder_model")
-                self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
-                    self.cpt, device=self.config.device
+                self.net_g, self.speaker_map = (
+                    engine.HSVCGenerator.from_checkpoint_dict(
+                        self.cpt, device=self.config.device
+                    )
                 )
                 extract_idx = getattr(engine, "extract_embedded_index", None)
                 self.embedded_index = (
@@ -179,7 +188,10 @@ class RealtimeVoiceConverter:
             onnx_path = os.environ.get("APPLIO_EXPERIMENTAL_ONNX_DECODER")
             self.onnx_decoder = bool(onnx_path)
             if onnx_path:
-                from backend.realtime.onnx_decoder import OnnxDecoder, resolve_decoder_path
+                from backend.realtime.onnx_decoder import (
+                    OnnxDecoder,
+                    resolve_decoder_path,
+                )
 
                 onnx_path = resolve_decoder_path(
                     self.net_g.dec,
@@ -590,8 +602,12 @@ class Realtime_Pipeline:
                 if vuv_buffer is not None:
                     vuv_raw = getattr(self.f0_model, "last_vuv_conf", None)
                     if self.f0_method == "rmvpe" and vuv_raw is not None:
-                        vuv_new = torch.as_tensor(vuv_raw, device=self.device, dtype=self.dtype)
-                        interior_vuv = vuv_new[3:-1] if vuv_new.shape[0] > 4 else vuv_new
+                        vuv_new = torch.as_tensor(
+                            vuv_raw, device=self.device, dtype=self.dtype
+                        )
+                        interior_vuv = (
+                            vuv_new[3:-1] if vuv_new.shape[0] > 4 else vuv_new
+                        )
                     else:
                         interior_vuv = (interior_f > 1.0).to(self.dtype)
                     vuv_buffer[-interior_vuv.shape[0] :] = interior_vuv
@@ -648,7 +664,10 @@ class Realtime_Pipeline:
             # feature upsampling (HSVC uses linear interpolation to avoid 20ms staircase artifacts)
             if is_hsvc:
                 feats = F.interpolate(
-                    feats.permute(0, 2, 1), scale_factor=2, mode="linear", align_corners=False
+                    feats.permute(0, 2, 1),
+                    scale_factor=2,
+                    mode="linear",
+                    align_corners=False,
                 ).permute(0, 2, 1)[:, :p_len, :]
             else:
                 feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(
@@ -659,7 +678,10 @@ class Realtime_Pipeline:
                 if feats0 is not None:
                     if is_hsvc:
                         feats0 = F.interpolate(
-                            feats0.permute(0, 2, 1), scale_factor=2, mode="linear", align_corners=False
+                            feats0.permute(0, 2, 1),
+                            scale_factor=2,
+                            mode="linear",
+                            align_corners=False,
                         ).permute(0, 2, 1)[:, :p_len, :]
                     else:
                         feats0 = F.interpolate(
@@ -697,41 +719,63 @@ class Realtime_Pipeline:
                 from hsvc.source import clean_source_f0, upsample_source_f0
 
                 if audio_48k is not None:
-                    energy_db, hf_energy_db = compute_energy_100hz_torch(audio_48k, 48000, p_len)
+                    energy_db, hf_energy_db = compute_energy_100hz_torch(
+                        audio_48k, 48000, p_len
+                    )
                 else:
-                    energy_db, hf_energy_db = compute_energy_100hz_torch(audio, self.sample_rate, p_len)
-                f0_in = pitchf_p if pitchf_p is not None else torch.zeros((1, p_len), device=self.device, dtype=self.dtype)
+                    energy_db, hf_energy_db = compute_energy_100hz_torch(
+                        audio, self.sample_rate, p_len
+                    )
+                f0_in = (
+                    pitchf_p
+                    if pitchf_p is not None
+                    else torch.zeros((1, p_len), device=self.device, dtype=self.dtype)
+                )
                 if vuv_buffer is not None and vuv_buffer.shape[0] >= p_len:
                     vuv_conf = vuv_buffer[-p_len:].unsqueeze(0).float()
                 else:
                     vuv_raw = getattr(self.f0_model, "last_vuv_conf", None)
                     if vuv_raw is not None and len(vuv_raw) >= p_len:
-                        vuv_conf = torch.as_tensor(vuv_raw[-p_len:], device=self.device, dtype=torch.float32).unsqueeze(0)
+                        vuv_conf = torch.as_tensor(
+                            vuv_raw[-p_len:], device=self.device, dtype=torch.float32
+                        ).unsqueeze(0)
                     else:
                         vuv_conf = (f0_in > 1.0).float()
 
                 # Track a smooth running peak across blocks so voice_floor_db does not jump
                 # erratically between quiet and loud sliding windows.
-                cur_peak = float(torch.quantile(energy_db, 0.98).item()) if p_len >= 8 else float(energy_db.max().item())
+                cur_peak = (
+                    float(torch.quantile(energy_db, 0.98).item())
+                    if p_len >= 8
+                    else float(energy_db.max().item())
+                )
                 if self._hsvc_peak_db is None:
                     self._hsvc_peak_db = max(cur_peak, -30.0)
                 elif cur_peak > self._hsvc_peak_db:
                     self._hsvc_peak_db = 0.5 * self._hsvc_peak_db + 0.5 * cur_peak
                 else:
-                    self._hsvc_peak_db = max(-36.0, 0.95 * self._hsvc_peak_db + 0.05 * cur_peak)
+                    self._hsvc_peak_db = max(
+                        -36.0, 0.95 * self._hsvc_peak_db + 0.05 * cur_peak
+                    )
 
-                f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
-                    f0_in,
-                    vuv_conf,
-                    energy_db,
-                    hf_energy_db,
-                    calibrate_quiet=False,
-                    active_peak_db=self._hsvc_peak_db,
+                f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = (
+                    clean_hsvc_controls(
+                        f0_in,
+                        vuv_conf,
+                        energy_db,
+                        hf_energy_db,
+                        calibrate_quiet=False,
+                        active_peak_db=self._hsvc_peak_db,
+                    )
                 )
                 if has_retrieval and feats0 is not None:
                     unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
-                    keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
-                    feats = (feats.float() * keep_mask + feats0.float() * (1.0 - keep_mask)).to(feats.dtype)
+                    keep_mask = torch.where(
+                        f0_in > 1.0, torch.ones_like(unv_keep), unv_keep
+                    ).unsqueeze(-1)
+                    feats = (
+                        feats.float() * keep_mask + feats0.float() * (1.0 - keep_mask)
+                    ).to(feats.dtype)
 
                 hop_out = self.vc.net_g.config.hop_in
                 window_samples = p_len * hop_out
@@ -747,7 +791,9 @@ class Realtime_Pipeline:
                 # phase-consistent across consecutive sliding windows.
                 if self._hsvc_prev_f0_edge is not None:
                     f0_halo = torch.cat((self._hsvc_prev_f0_edge, f0_in), dim=-1)
-                    source_f0_sr = upsample_source_f0(clean_source_f0(f0_halo), hop_out)[:, hop_out : hop_out + window_samples]
+                    source_f0_sr = upsample_source_f0(
+                        clean_source_f0(f0_halo), hop_out
+                    )[:, hop_out : hop_out + window_samples]
                 else:
                     source_f0_sr = upsample_source_f0(clean_source_f0(f0_in), hop_out)
 
@@ -767,9 +813,17 @@ class Realtime_Pipeline:
                         # output start (start_s). Unlike anchoring at buffer frame 0, this makes
                         # seam phase immune to RMVPE/clean_hsvc_controls revising earlier frames.
                         prev_len = self._hsvc_prev_f0_sr.shape[-1]
-                        overlap_avail = max(0, min(prev_len - (start_s + advance_samples), window_samples - start_s))
+                        overlap_avail = max(
+                            0,
+                            min(
+                                prev_len - (start_s + advance_samples),
+                                window_samples - start_s,
+                            ),
+                        )
                         anchor_off = overlap_avail // 2
-                        prev_anchor = min(prev_len, start_s + advance_samples + anchor_off)
+                        prev_anchor = min(
+                            prev_len, start_s + advance_samples + anchor_off
+                        )
                         cur_anchor = min(window_samples, start_s + anchor_off)
                         prev_cycles = self._hsvc_prev_f0_sr[:, :prev_anchor].sum(
                             dim=1, keepdim=True, dtype=torch.float64
@@ -786,7 +840,8 @@ class Realtime_Pipeline:
                             1, advance_samples, device=self.device, dtype=torch.float32
                         )
                         self._hsvc_source_noise = torch.cat(
-                            (self._hsvc_source_noise[:, advance_samples:], new_noise), dim=-1
+                            (self._hsvc_source_noise[:, advance_samples:], new_noise),
+                            dim=-1,
                         )
                     elif advance_samples >= window_samples:
                         self._hsvc_source_noise = torch.randn(
@@ -795,7 +850,9 @@ class Realtime_Pipeline:
 
                 self._hsvc_prev_f0_sr = source_f0_sr.detach()
                 if 0 < shift_frames <= p_len:
-                    self._hsvc_prev_f0_edge = f0_in[:, shift_frames - 1 : shift_frames].detach().clone()
+                    self._hsvc_prev_f0_edge = (
+                        f0_in[:, shift_frames - 1 : shift_frames].detach().clone()
+                    )
                 else:
                     self._hsvc_prev_f0_edge = None
 

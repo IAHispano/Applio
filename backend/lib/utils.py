@@ -163,10 +163,9 @@ def load_audio_infer(
             import librosa
 
             audio = librosa.to_mono(audio.T)
-        if (
-            kwargs.get("cleanup_mode", "off") != "off"
-            and kwargs.get("cleanup_stage", "input") in ("input", "both")
-        ):
+        if kwargs.get("cleanup_mode", "off") != "off" and kwargs.get(
+            "cleanup_stage", "input"
+        ) in ("input", "both"):
             from backend.lib.tools.audio_cleanup import cleanup_audio
 
             audio = cleanup_audio(

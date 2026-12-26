@@ -56,7 +56,9 @@ def test_metrics_and_stats():
     res_oct = pitch_f1_and_cents(f0_ref, f0_ref * 2.0, pitch_shift_semitones=12.0)
     assert res_oct["pitch_f1_50c"] == 1.0
 
-    mean, lo, hi = bootstrap_ci([80.0, 82.0, 84.0, 86.0, 88.0], n_resamples=300, seed=42)
+    mean, lo, hi = bootstrap_ci(
+        [80.0, 82.0, 84.0, 86.0, 88.0], n_resamples=300, seed=42
+    )
     assert lo <= mean <= hi
 
     # Pairwise significance with clear winner vs loser
@@ -68,18 +70,41 @@ def test_metrics_and_stats():
     assert sig["Winner"]["beats"] == 1 and sig["Winner"]["loses"] == 0
     assert sig["Loser"]["loses"] == 1 and sig["Loser"]["beats"] == 0
 
-    sc = composite_vc_score({"contentvec_sim": 0.95, "pitch_f1_50c": 0.96, "rms_corr": 0.98, "sv_target": 0.85})
+    sc = composite_vc_score(
+        {
+            "contentvec_sim": 0.95,
+            "pitch_f1_50c": 0.96,
+            "rms_corr": 0.98,
+            "sv_target": 0.85,
+        }
+    )
     assert 80.0 < sc < 95.0
 
 
 def test_full_end_to_end_synthetic_cpu():
     with tempfile.TemporaryDirectory() as td:
-        clips, target_refs = make_synthetic_benchmark_suite(os.path.join(td, "audio"), clips_per_corpus=4)
+        clips, target_refs = make_synthetic_benchmark_suite(
+            os.path.join(td, "audio"), clips_per_corpus=4
+        )
         res_dir = os.path.join(td, "results")
         models_cfg = [
-            {"name": "Passthrough (Ref)", "kind": "passthru", "targets": ["synth_tgt_0"]},
-            {"name": "MildNoise", "kind": "degraded_baseline", "noise_level": 0.015, "targets": ["synth_tgt_0"]},
-            {"name": "HeavyNoise", "kind": "degraded_baseline", "noise_level": 0.12, "targets": ["synth_tgt_0"]},
+            {
+                "name": "Passthrough (Ref)",
+                "kind": "passthru",
+                "targets": ["synth_tgt_0"],
+            },
+            {
+                "name": "MildNoise",
+                "kind": "degraded_baseline",
+                "noise_level": 0.015,
+                "targets": ["synth_tgt_0"],
+            },
+            {
+                "name": "HeavyNoise",
+                "kind": "degraded_baseline",
+                "noise_level": 0.12,
+                "targets": ["synth_tgt_0"],
+            },
         ]
         run_benchmark(
             models_cfg=models_cfg,

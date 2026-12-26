@@ -94,10 +94,14 @@ def model_information(path):
     creation_date = model_data.get("creation_date", "None")
     model_hash = model_data.get("model_hash", None)
     model_author = model_data.get("author", "None")
-    embedder_model = model_data.get("embedder_model", "contentvec" if is_hsvc else "None")
+    embedder_model = model_data.get(
+        "embedder_model", "contentvec" if is_hsvc else "None"
+    )
     speakers_id = (
         len(model_data["speaker_map"])
-        if is_hsvc and isinstance(model_data.get("speaker_map"), dict) and model_data["speaker_map"]
+        if is_hsvc
+        and isinstance(model_data.get("speaker_map"), dict)
+        and model_data["speaker_map"]
         else model_data.get("speakers_id", 0)
     )
 

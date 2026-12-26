@@ -13,7 +13,10 @@ from frontend.i18n.i18n import I18nAuto
 from frontend.ui.app_shell import step_header
 from core import run_batch_infer_script, run_infer_script
 from backend.lib.utils import format_title, is_trained_index
-from frontend.tabs.settings.sections.filter import get_filter_trigger, load_config_filter
+from frontend.tabs.settings.sections.filter import (
+    get_filter_trigger,
+    load_config_filter,
+)
 from frontend.tabs.settings.sections.restart import stop_infer
 
 i18n = I18nAuto()
@@ -23,9 +26,7 @@ sys.path.append(now_dir)
 
 model_root = os.path.join(now_dir, "logs")
 audio_root = os.path.join(now_dir, "assets", "audios")
-custom_embedder_root = os.path.join(
-    now_dir, "models", "embedders", "embedders_custom"
-)
+custom_embedder_root = os.path.join(now_dir, "models", "embedders", "embedders_custom")
 
 PRESETS_DIR = os.path.join(now_dir, "assets", "presets")
 FORMANTSHIFT_DIR = os.path.join(now_dir, "assets", "formant_shift")
@@ -629,7 +630,9 @@ def inference_tab():
                     with gr.Column(scale=1, min_width=240):
                         model_file = gr.Dropdown(
                             label=i18n("Voice Model"),
-                            info=i18n("Select the voice model to use for the conversion."),
+                            info=i18n(
+                                "Select the voice model to use for the conversion."
+                            ),
                             choices=path_choices(
                                 sorted(get_files("model"), key=extract_model_and_epoch)
                             ),
@@ -640,7 +643,9 @@ def inference_tab():
                     with gr.Column(scale=1, min_width=240):
                         index_file = gr.Dropdown(
                             label=i18n("Index File"),
-                            info=i18n("Select the index file to use for the conversion."),
+                            info=i18n(
+                                "Select the index file to use for the conversion."
+                            ),
                             choices=path_choices(sorted(get_files("index"))),
                             value=match_index(default_weight),
                             interactive=True,
@@ -1070,7 +1075,9 @@ def inference_tab():
                             interactive=True,
                         )
                         hsvc_auto_gain = gr.Checkbox(
-                            label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
+                            label=i18n(
+                                "Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"
+                            ),
                             value=True,
                         )
                         hsvc_clarity = gr.Checkbox(
@@ -1495,7 +1502,9 @@ def inference_tab():
                             interactive=True,
                         )
                         hsvc_auto_gain_batch = gr.Checkbox(
-                            label=i18n("Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"),
+                            label=i18n(
+                                "Raise quiet HSVC audio toward −16 LUFS (up to 6 dB)"
+                            ),
                             value=True,
                         )
                         hsvc_clarity_batch = gr.Checkbox(

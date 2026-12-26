@@ -43,21 +43,38 @@ def extract_i18n_strings(tree, rel_path: str):
                 if rel_path == "frontend/ui/app_shell.py" and target.id == "SECTIONS":
                     if isinstance(node.value, (ast.Tuple, ast.List)):
                         for section in node.value.elts:
-                            if isinstance(section, (ast.Tuple, ast.List)) and len(section.elts) == 2:
+                            if (
+                                isinstance(section, (ast.Tuple, ast.List))
+                                and len(section.elts) == 2
+                            ):
                                 strings.extend(_strings_from_expr(section.elts[0]))
                                 if isinstance(section.elts[1], (ast.Tuple, ast.List)):
                                     for item in section.elts[1].elts:
-                                        if isinstance(item, (ast.Tuple, ast.List)) and len(item.elts) >= 2:
-                                            strings.extend(_strings_from_expr(item.elts[1]))
-                elif rel_path == "frontend/ui/app_shell.py" and target.id == "DESCRIPTIONS":
+                                        if (
+                                            isinstance(item, (ast.Tuple, ast.List))
+                                            and len(item.elts) >= 2
+                                        ):
+                                            strings.extend(
+                                                _strings_from_expr(item.elts[1])
+                                            )
+                elif (
+                    rel_path == "frontend/ui/app_shell.py"
+                    and target.id == "DESCRIPTIONS"
+                ):
                     if isinstance(node.value, ast.Dict):
                         for val in node.value.values:
                             strings.extend(_strings_from_expr(val))
-                elif rel_path == "frontend/tabs/tts/tts.py" and target.id == "LANGUAGE_NAMES":
+                elif (
+                    rel_path == "frontend/tabs/tts/tts.py"
+                    and target.id == "LANGUAGE_NAMES"
+                ):
                     if isinstance(node.value, ast.Dict):
                         for val in node.value.values:
                             strings.extend(_strings_from_expr(val))
-                elif rel_path == "frontend/tabs/settings/sections/lang.py" and target.id == "AUTO_LANGUAGE":
+                elif (
+                    rel_path == "frontend/tabs/settings/sections/lang.py"
+                    and target.id == "AUTO_LANGUAGE"
+                ):
                     strings.extend(_strings_from_expr(node.value))
     return strings
 
@@ -73,7 +90,12 @@ def process_file(path: Path):
         and "translate" not in code
         and "step_card" not in code
         and "step_header" not in code
-        and rel not in ("frontend/ui/app_shell.py", "frontend/tabs/tts/tts.py", "frontend/tabs/settings/sections/lang.py")
+        and rel
+        not in (
+            "frontend/ui/app_shell.py",
+            "frontend/tabs/tts/tts.py",
+            "frontend/tabs/settings/sections/lang.py",
+        )
     ):
         return []
     try:
@@ -103,7 +125,9 @@ def main():
     missing_keys = code_keys - standard_keys
 
     print(f"\nTotal unique extracted keys: {len(code_keys)}")
-    print(f"en_US.json keys: {len(standard_keys)} (unused: {len(unused_keys)}, missing: {len(missing_keys)})")
+    print(
+        f"en_US.json keys: {len(standard_keys)} (unused: {len(unused_keys)}, missing: {len(missing_keys)})"
+    )
     if missing_keys:
         for k in sorted(missing_keys):
             print("\tMISSING:", k)

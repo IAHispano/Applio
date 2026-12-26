@@ -23,7 +23,9 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
             rng = np.random.default_rng(123)
             for idx in range(3):
                 c50 = rng.standard_normal((60, 768)).astype(np.float32)
-                scale = np.maximum(np.max(np.abs(c50), axis=1, keepdims=True), 1e-6) / 127.0
+                scale = (
+                    np.maximum(np.max(np.abs(c50), axis=1, keepdims=True), 1e-6) / 127.0
+                )
                 cq = np.clip(np.round(c50 / scale), -127, 127).astype(np.int8)
                 np.savez(
                     os.path.join(feat_bucket, f"clip_{idx}.npz"),
@@ -33,7 +35,14 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
                 )
 
             script = os.path.abspath(
-                os.path.join(os.path.dirname(__file__), "..", "backend", "train", "process", "extract_index.py")
+                os.path.join(
+                    os.path.dirname(__file__),
+                    "..",
+                    "backend",
+                    "train",
+                    "process",
+                    "extract_index.py",
+                )
             )
             res = subprocess.run(
                 [sys.executable, script, exp_dir, "Auto"],
@@ -52,7 +61,9 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
         import core
 
         def run_help(command):
-            result = subprocess.run([*command, "--help"], capture_output=True, text=True)
+            result = subprocess.run(
+                [*command, "--help"], capture_output=True, text=True
+            )
             self.assertEqual(result.returncode, 0, msg=result.stderr)
             return result
 
@@ -65,9 +76,9 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
                 self.assertIn("auto", cmd)
                 self.assertIn("spin-v2", cmd)
 
-            with patch.object(core, "run_quiet", side_effect=run_help) as run, patch.object(
-                core, "run_index_script"
-            ):
+            with patch.object(
+                core, "run_quiet", side_effect=run_help
+            ) as run, patch.object(core, "run_index_script"):
                 result = core.run_train_script(
                     model_name="demo",
                     save_every_epoch=1,
@@ -105,9 +116,9 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
             dummy = os.path.join(tmp, "dummy.pth")
             with open(dummy, "wb") as f:
                 f.write(b"")
-            with patch.object(VoiceConverter, "load_model", lambda _self, _path: None), patch.object(
-                VoiceConverter, "setup_network", fake_setup
-            ):
+            with patch.object(
+                VoiceConverter, "load_model", lambda _self, _path: None
+            ), patch.object(VoiceConverter, "setup_network", fake_setup):
                 vc.get_vc(dummy, sid=0)
 
         self.assertEqual(vc.speaker_map, {"p225": 0})
