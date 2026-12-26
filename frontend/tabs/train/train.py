@@ -120,6 +120,7 @@ models_path = os.path.join(now_dir, "logs")
 
 
 def get_models_list():
+    os.makedirs(models_path, exist_ok=True)
     return [
         os.path.basename(dirpath)
         for dirpath in os.listdir(models_path)
