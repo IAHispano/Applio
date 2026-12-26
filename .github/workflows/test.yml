@@ -1,0 +1,63 @@
+name: Engine and Gradio tests
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+    # The release workflow calls this suite itself before tagging.
+    paths-ignore:
+      - assets/config_template.json
+      - .github/workflows/release.yml
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Python 3.12 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-24.04, macos-latest]
+    env:
+      OMP_NUM_THREADS: '2'
+      PYTHONUTF8: '1'
+      GRADIO_ANALYTICS_ENABLED: 'False'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'requirements*.txt'
+      - name: Install Linux audio libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg libportaudio2 libsndfile1
+      - name: Install macOS audio tools
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg portaudio
+      - name: Install application and test dependencies
+        run: uv pip install --system -r requirements.txt pytest praat-parselmouth ${{ runner.os != 'macOS' && '--torch-backend cpu' || '' }}
+      - name: Check Python sources
+        run: python -m compileall -q app.py core.py assets backend frontend
+      - name: Run engine, audio and workspace regression tests
+        run: python -m pytest tests -ra --junitxml=results.xml
+      - name: Verify update packaging
+        run: python assets/build_update.py --output dist-update
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: pytest-${{ matrix.os }}
+          path: results.xml
+          retention-days: 7

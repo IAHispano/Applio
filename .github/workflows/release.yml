@@ -14,7 +14,13 @@ permissions:
   actions: write
 
 jobs:
+  tests:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/test.yml
+
   release:
+    needs: tests
     name: Release
     runs-on: ubuntu-latest
     steps:
@@ -151,7 +157,7 @@ jobs:
 
       - name: Trigger Pre-Compiled
         if: steps.check-version.outputs.tag
-        uses: actions/github-script@v6
+        uses: actions/github-script@v8
         with:
           script: |
             await github.rest.actions.createWorkflowDispatch({
