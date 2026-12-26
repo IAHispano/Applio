@@ -285,6 +285,7 @@ def import_presets_button(file_path):
 
 
 def list_json_files(directory):
+    os.makedirs(directory, exist_ok=True)
     return [f.rsplit(".", 1)[0] for f in os.listdir(directory) if f.endswith(".json")]
 
 
