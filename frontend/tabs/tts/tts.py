@@ -26,7 +26,10 @@ from frontend.tabs.inference.inference import (
     refresh_embedders_folders,
     update_filter_visibility,
 )
-from frontend.tabs.settings.sections.filter import get_filter_trigger, load_config_filter
+from frontend.tabs.settings.sections.filter import (
+    get_filter_trigger,
+    load_config_filter,
+)
 
 i18n = I18nAuto()
 
@@ -50,10 +53,21 @@ short_names = [v.get("ShortName", "") for v in tts_voices_data]
 
 
 LANGUAGE_NAMES = {
-    "ar": "Arabic", "de": "German", "en": "English", "es": "Spanish",
-    "fr": "French", "hi": "Hindi", "it": "Italian", "ja": "Japanese",
-    "ko": "Korean", "pt": "Portuguese", "ru": "Russian", "ta": "Tamil",
-    "tr": "Turkish", "vi": "Vietnamese", "zh": "Chinese",
+    "ar": "Arabic",
+    "de": "German",
+    "en": "English",
+    "es": "Spanish",
+    "fr": "French",
+    "hi": "Hindi",
+    "it": "Italian",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "pt": "Portuguese",
+    "ru": "Russian",
+    "ta": "Tamil",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+    "zh": "Chinese",
 }
 
 
@@ -61,7 +75,9 @@ def native_speaker_choices(options, lang, voice_source, selected=None):
     voices = options.get("speakers", [])
     if voice_source == "default" and any(voice["languages"] for voice in voices):
         voices = [voice for voice in voices if lang in voice["languages"]]
-    choices = [(f"{voice['name']} ({voice['id']})", str(voice["id"])) for voice in voices]
+    choices = [
+        (f"{voice['name']} ({voice['id']})", str(voice["id"])) for voice in voices
+    ]
     ids = {value for _, value in choices}
     if selected in ids:
         return choices, selected
@@ -204,11 +220,15 @@ def tts_tab():
                 step=1,
                 value=12,
                 label=i18n("Sampling Steps"),
-                info=i18n("Higher values sharpen pronunciation and prosody (12–16 recommended)."),
+                info=i18n(
+                    "Higher values sharpen pronunciation and prosody (12–16 recommended)."
+                ),
                 interactive=True,
             )
             hstts_model = gr.File(
-                label=i18n("HSTTS Checkpoint (optional — defaults to HSTTS-Base-48k_v5_31M)"),
+                label=i18n(
+                    "HSTTS Checkpoint (optional — defaults to HSTTS-Base-48k_v5_31M)"
+                ),
                 file_types=[".pth"],
                 type="filepath",
             )
@@ -477,9 +497,7 @@ def tts_tab():
             output_rvc_path = gr.Textbox(
                 label=i18n("Output Path for Converted Audio"),
                 placeholder=i18n("Enter output path"),
-                value=os.path.join(
-                    now_dir, "assets", "audios", "tts_rvc_output.wav"
-                ),
+                value=os.path.join(now_dir, "assets", "audios", "tts_rvc_output.wav"),
                 interactive=True,
             )
             export_format = gr.Dropdown(
@@ -510,7 +528,9 @@ def tts_tab():
             gr.update(interactive=not native),
         )
 
-    def refresh_native_options(route, checkpoint, voice_source, voice_model, lang, speaker, previous):
+    def refresh_native_options(
+        route, checkpoint, voice_source, voice_model, lang, speaker, previous
+    ):
         if route != "hsvc-native":
             return gr.skip(), gr.skip(), gr.skip(), gr.skip()
         needs_voice = voice_source == "custom" and not voice_model
@@ -530,14 +550,17 @@ def tts_tab():
             options = {**options, "speakers": [], "default_speakers": {}}
             message = i18n("Choose your fine-tuned HSVC checkpoint under Voice Model.")
         elif voice_source == "oneshot":
-            message = i18n("Upload or record a 3–10 s voice clip above to clone its timbre and prosody.")
-        if (
-            options["hsvc_decoder"] != previous.get("hsvc_decoder")
-            or options["tts_model"] != previous.get("tts_model")
-        ):
+            message = i18n(
+                "Upload or record a 3–10 s voice clip above to clone its timbre and prosody."
+            )
+        if options["hsvc_decoder"] != previous.get("hsvc_decoder") or options[
+            "tts_model"
+        ] != previous.get("tts_model"):
             speaker = None
         choices, selected = native_speaker_choices(options, lang, voice_source, speaker)
-        language_choices = [(i18n(LANGUAGE_NAMES.get(code, code)), code) for code in languages]
+        language_choices = [
+            (i18n(LANGUAGE_NAMES.get(code, code)), code) for code in languages
+        ]
         return (
             gr.update(choices=language_choices, value=lang),
             gr.update(choices=choices, value=selected),
@@ -558,7 +581,12 @@ def tts_tab():
         index_file,
     ]
     metadata_inputs = [
-        tts_mode, hstts_model, hstts_voice_source, model_file, hstts_language, hstts_speaker,
+        tts_mode,
+        hstts_model,
+        hstts_voice_source,
+        model_file,
+        hstts_language,
+        hstts_speaker,
         native_options,
     ]
     metadata_outputs = [hstts_language, hstts_speaker, native_options, native_status]
@@ -600,7 +628,9 @@ def tts_tab():
             return message, None
         try:
             gr.Info(i18n("Starting text-to-speech..."))
-            mode, native_model, language, speaker, voice_source, ref_audio, steps = args[-7:]
+            mode, native_model, language, speaker, voice_source, ref_audio, steps = (
+                args[-7:]
+            )
             result = run_tts_script(
                 *args[:-9],
                 hsvc_auto_gain=args[-9],

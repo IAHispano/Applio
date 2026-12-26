@@ -24,7 +24,13 @@ sys.path.append(os.path.join(now_dir))
 # Zluda hijack
 import backend.lib.zluda
 from backend.configs.config import Config
-from backend.lib.predictors.f0 import CREPE, FCPE, RMVPE, SWIFT, load_high_register_settings
+from backend.lib.predictors.f0 import (
+    CREPE,
+    FCPE,
+    RMVPE,
+    SWIFT,
+    load_high_register_settings,
+)
 from backend.lib.sample_rate import resolve_sample_rate
 from backend.lib.utils import load_audio, load_embedding
 from backend.train.extract.preparing_files import generate_config, generate_filelist

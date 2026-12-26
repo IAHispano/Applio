@@ -39,6 +39,7 @@ def _supports_broadband_noise_prob(net_g) -> bool:
         pass
     return supported
 
+
 FILTER_ORDER = 5
 CUTOFF_FREQUENCY = 48  # Hz
 SAMPLE_RATE = 16000  # Hz
@@ -426,7 +427,10 @@ class Pipeline:
                 if pitch_guidance:
                     p_len = min(p_len, pitchf.shape[1])
                 feats = F.interpolate(
-                    feats.permute(0, 2, 1), size=p_len, mode="linear", align_corners=False
+                    feats.permute(0, 2, 1),
+                    size=p_len,
+                    mode="linear",
+                    align_corners=False,
                 ).permute(0, 2, 1)
             else:
                 feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(
@@ -437,12 +441,15 @@ class Pipeline:
             if pitch_guidance:
                 if is_hsvc:
                     feats0 = F.interpolate(
-                        feats0.permute(0, 2, 1), size=p_len, mode="linear", align_corners=False
+                        feats0.permute(0, 2, 1),
+                        size=p_len,
+                        mode="linear",
+                        align_corners=False,
                     ).permute(0, 2, 1)
                 else:
-                    feats0 = F.interpolate(feats0.permute(0, 2, 1), scale_factor=2).permute(
-                        0, 2, 1
-                    )
+                    feats0 = F.interpolate(
+                        feats0.permute(0, 2, 1), scale_factor=2
+                    ).permute(0, 2, 1)
                 pitch, pitchf = pitch[:, :p_len], pitchf[:, :p_len].float()
                 # Pitch protection blending
                 if protect < 0.5:
@@ -462,7 +469,9 @@ class Pipeline:
                 )
 
                 if hsvc_controls is not None:
-                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = hsvc_controls
+                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = (
+                        hsvc_controls
+                    )
                     f0_in = f0_in[:, :p_len].to(self.device)
                     vuv_conf = vuv_conf[:, :p_len].to(self.device)
                     energy_db = energy_db[:, :p_len].to(self.device)
@@ -474,45 +483,64 @@ class Pipeline:
                         if audio_fullband is not None
                         else (audio0, self.sample_rate)
                     )
-                    control_tensor = torch.from_numpy(control_audio).float().to(self.device)
+                    control_tensor = (
+                        torch.from_numpy(control_audio).float().to(self.device)
+                    )
                     energy_db, hf_energy_db = compute_energy_100hz_torch(
                         control_tensor, control_sr, p_len
                     )
-                    f0_in = pitchf[:, :p_len] if pitchf is not None else torch.zeros((1, p_len), device=self.device)
+                    f0_in = (
+                        pitchf[:, :p_len]
+                        if pitchf is not None
+                        else torch.zeros((1, p_len), device=self.device)
+                    )
                     if vuv_conf_in is not None:
                         vuv_conf = vuv_conf_in[:, :p_len].float()
                         if vuv_conf.shape[1] < p_len:
-                            vuv_conf = F.pad(vuv_conf, (0, p_len - vuv_conf.shape[1]), mode="replicate")
+                            vuv_conf = F.pad(
+                                vuv_conf,
+                                (0, p_len - vuv_conf.shape[1]),
+                                mode="replicate",
+                            )
                     else:
                         vuv_conf = (f0_in > 1.0).float()
 
-                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = clean_hsvc_controls(
-                        f0_in, vuv_conf, energy_db, hf_energy_db
+                    f0_in, vuv_conf, energy_db, hf_energy_db, voice_floor_db = (
+                        clean_hsvc_controls(f0_in, vuv_conf, energy_db, hf_energy_db)
                     )
 
                 # Protect low-energy unvoiced pauses/noise from retrieval consonant hallucinations
                 if has_retrieval and feats0 is not None:
                     unv_keep = torch.sigmoid((energy_db - (voice_floor_db + 6.0)) / 3.0)
-                    keep_mask = torch.where(f0_in > 1.0, torch.ones_like(unv_keep), unv_keep).unsqueeze(-1)
-                    feats = (feats * keep_mask + feats0 * (1.0 - keep_mask)).to(feats0.dtype)
+                    keep_mask = torch.where(
+                        f0_in > 1.0, torch.ones_like(unv_keep), unv_keep
+                    ).unsqueeze(-1)
+                    feats = (feats * keep_mask + feats0 * (1.0 - keep_mask)).to(
+                        feats0.dtype
+                    )
 
                 extra_kwargs = {}
                 if hsvc_state is not None:
                     hop_out = net_g.config.hop_in
                     n_samples_out = p_len * hop_out
                     if hsvc_state.get("init_turns") is not None:
-                        extra_kwargs["init_turns"] = hsvc_state["init_turns"].to(self.device)
-                    if hsvc_state.get("source_f0_sr") is not None:
-                        extra_kwargs["source_f0_sr"] = hsvc_state["source_f0_sr"][:, :n_samples_out].to(self.device)
-                    if hsvc_state.get("source_noise") is not None:
-                        extra_kwargs["source_noise"] = hsvc_state["source_noise"][:, :n_samples_out].to(self.device)
-                    if (
-                        hsvc_state.get("broadband_noise_prob") is not None
-                        and _supports_broadband_noise_prob(net_g)
-                    ):
-                        extra_kwargs["broadband_noise_prob"] = (
-                            hsvc_state["broadband_noise_prob"][:, :p_len].to(self.device)
+                        extra_kwargs["init_turns"] = hsvc_state["init_turns"].to(
+                            self.device
                         )
+                    if hsvc_state.get("source_f0_sr") is not None:
+                        extra_kwargs["source_f0_sr"] = hsvc_state["source_f0_sr"][
+                            :, :n_samples_out
+                        ].to(self.device)
+                    if hsvc_state.get("source_noise") is not None:
+                        extra_kwargs["source_noise"] = hsvc_state["source_noise"][
+                            :, :n_samples_out
+                        ].to(self.device)
+                    if hsvc_state.get(
+                        "broadband_noise_prob"
+                    ) is not None and _supports_broadband_noise_prob(net_g):
+                        extra_kwargs["broadband_noise_prob"] = hsvc_state[
+                            "broadband_noise_prob"
+                        ][:, :p_len].to(self.device)
                 elif _supports_broadband_noise_prob(net_g):
                     from hsvc.audio import compute_broadband_noise_prob
 
@@ -650,7 +678,9 @@ class Pipeline:
                 # region on the 10 ms grid, covering both sides of the crossfade.
                 frame_count = len(audio) // self.window
                 frames = audio[: frame_count * self.window].reshape(-1, self.window)
-                seam_power = np.convolve(np.mean(frames**2, axis=1), np.ones(5), mode="same")
+                seam_power = np.convolve(
+                    np.mean(frames**2, axis=1), np.ones(5), mode="same"
+                )
                 query_frames = self.t_query // self.window
                 center_frames = self.t_center // self.window
                 for center in range(center_frames, frame_count, center_frames):
@@ -673,7 +703,9 @@ class Pipeline:
                         - self.t_query
                         + np.where(
                             np.abs(audio_sum[t - self.t_query : t + self.t_query])
-                            == np.abs(audio_sum[t - self.t_query : t + self.t_query]).min()
+                            == np.abs(
+                                audio_sum[t - self.t_query : t + self.t_query]
+                            ).min()
                         )[0][0]
                     )
         s = 0
@@ -730,7 +762,11 @@ class Pipeline:
             # A single IVF cell often misses close matches for short sounds.
             # Widen only the default search on this in-memory index.
             index.nprobe = min(8, index.nlist)
-        xfade = min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr)) if (is_hsvc and len(opt_ts) > 0) else 0
+        xfade = (
+            min(self.t_pad_tgt // 2, int(0.02 * self.tgt_sr))
+            if (is_hsvc and len(opt_ts) > 0)
+            else 0
+        )
         # For HSVC, compute energy controls and clean_hsvc_controls ONCE globally across the
         # full track (eliminating chunk-to-chunk loudness/floor steps) and carry coherent
         # harmonic phase + white-noise excitation across chunks on long audio.
@@ -766,7 +802,9 @@ class Pipeline:
             if vuv_conf_full is not None:
                 vuv_full = vuv_conf_full[:, :p_len].float()
                 if vuv_full.shape[1] < p_len:
-                    vuv_full = F.pad(vuv_full, (0, p_len - vuv_full.shape[1]), mode="replicate")
+                    vuv_full = F.pad(
+                        vuv_full, (0, p_len - vuv_full.shape[1]), mode="replicate"
+                    )
             else:
                 vuv_full = (f0_full > 1.0).float()
 
@@ -774,7 +812,9 @@ class Pipeline:
                 f0_full, vuv_full, e_full, hf_full
             )
             if apply_clarity:
-                from backend.architectures.hsvc.articulation import support_voiced_onsets
+                from backend.architectures.hsvc.articulation import (
+                    support_voiced_onsets,
+                )
 
                 vuv_c_full = support_voiced_onsets(f0_c_full, vuv_c_full, e_c_full)
             hsvc_full_controls = (f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full)
@@ -787,7 +827,9 @@ class Pipeline:
                     e_c_full[0, :p_len].detach().cpu().numpy(),
                     causal=True,
                 )
-                hsvc_bb_prob_full = torch.from_numpy(bb_full).unsqueeze(0).to(self.device)
+                hsvc_bb_prob_full = (
+                    torch.from_numpy(bb_full).unsqueeze(0).to(self.device)
+                )
             if len(opt_ts) > 0:
                 hsvc_clean_f0_full = clean_source_f0(f0_c_full)
                 hsvc_phase_turns = f0_c_full.new_zeros((1, 1), dtype=torch.float64)
@@ -811,7 +853,9 @@ class Pipeline:
                 else None
             )
             if hsvc_clean_f0_full is None:
-                return ctrls, ({"broadband_noise_prob": bb_slice} if bb_slice is not None else None)
+                return ctrls, (
+                    {"broadband_noise_prob": bb_slice} if bb_slice is not None else None
+                )
             hop_out = net_g.config.hop_in
             halo_s = max(0, start_frame - 1)
             halo_e = min(p_len, end_frame + 1)
@@ -822,8 +866,12 @@ class Pipeline:
 
             if hsvc_prev_f0_sr is not None and start_frame > hsvc_prev_start:
                 adv = (start_frame - hsvc_prev_start) * hop_out
-                cycles = hsvc_prev_f0_sr[:, :adv].sum(dim=1, keepdim=True, dtype=torch.float64)
-                hsvc_phase_turns = (hsvc_phase_turns + cycles / float(net_g.config.sample_rate)).remainder(1.0)
+                cycles = hsvc_prev_f0_sr[:, :adv].sum(
+                    dim=1, keepdim=True, dtype=torch.float64
+                )
+                hsvc_phase_turns = (
+                    hsvc_phase_turns + cycles / float(net_g.config.sample_rate)
+                ).remainder(1.0)
             hsvc_prev_start = start_frame
             hsvc_prev_f0_sr = chunk_f0_sr
 
@@ -921,7 +969,11 @@ class Pipeline:
                 version,
                 protect,
                 vuv_conf_in=(
-                    (vuv_conf_full[:, tail_start_frame:] if t is not None else vuv_conf_full)
+                    (
+                        vuv_conf_full[:, tail_start_frame:]
+                        if t is not None
+                        else vuv_conf_full
+                    )
                     if vuv_conf_full is not None
                     else None
                 ),
@@ -955,7 +1007,15 @@ class Pipeline:
             for seg in audio_opt[1:]:
                 n_ov = min(xfade, len(merged), len(seg))
                 if n_ov > 0:
-                    w_ov = w[:n_ov] if n_ov == xfade else 0.5 * (1.0 - np.cos(np.linspace(0.0, np.pi, n_ov, dtype=np.float32)))
+                    w_ov = (
+                        w[:n_ov]
+                        if n_ov == xfade
+                        else 0.5
+                        * (
+                            1.0
+                            - np.cos(np.linspace(0.0, np.pi, n_ov, dtype=np.float32))
+                        )
+                    )
                     merged[-n_ov:] = merged[-n_ov:] * (1.0 - w_ov) + seg[:n_ov] * w_ov
                     merged = np.concatenate([merged, seg[n_ov:]])
                 else:

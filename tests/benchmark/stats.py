@@ -19,7 +19,9 @@ def bootstrap_ci(
     seed: int = 42,
 ) -> Tuple[float, float, float]:
     """Return (mean, ci_low, ci_high) via seeded non-parametric bootstrap."""
-    arr = np.asarray([v for v in values if v is not None and not np.isnan(v)], dtype=np.float64)
+    arr = np.asarray(
+        [v for v in values if v is not None and not np.isnan(v)], dtype=np.float64
+    )
     if len(arr) == 0:
         return float("nan"), float("nan"), float("nan")
     mean = float(np.mean(arr))

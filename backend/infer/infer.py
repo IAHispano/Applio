@@ -202,7 +202,9 @@ class VoiceConverter:
         """
         ref_audio = str(hsvc_ref_audio).strip() if hsvc_ref_audio else ""
         if ref_audio and not os.path.isfile(ref_audio):
-            raise FileNotFoundError(f"HSVC one-shot reference audio not found: {ref_audio}")
+            raise FileNotFoundError(
+                f"HSVC one-shot reference audio not found: {ref_audio}"
+            )
         if not model_path:
             if ref_audio:
                 from backend.architectures.hsvc.tts import resolve_hsvc_v5_base
@@ -299,7 +301,9 @@ class VoiceConverter:
                 ref_wav = ref_wav.mean(axis=1)
                 with torch.inference_mode():
                     ref_global, ref_proto = ref_encoder.encode_audio(ref_wav, ref_sr)
-                    self.net_g.inject_reference_timbre(ref_global, ref_proto, sid=int(sid))
+                    self.net_g.inject_reference_timbre(
+                        ref_global, ref_proto, sid=int(sid)
+                    )
                 print(
                     f"[HSVC One-Shot] Injected timbre from '{os.path.basename(ref_audio)}' into slot sid={sid}."
                 )
@@ -342,10 +346,9 @@ class VoiceConverter:
             )
             out_sr = resample_sr
 
-        if (
-            kwargs.get("cleanup_mode", "off") != "off"
-            and kwargs.get("cleanup_stage", "input") in ("output", "both")
-        ):
+        if kwargs.get("cleanup_mode", "off") != "off" and kwargs.get(
+            "cleanup_stage", "input"
+        ) in ("output", "both"):
             from backend.lib.tools.audio_cleanup import cleanup_audio
 
             audio_opt = cleanup_audio(
@@ -603,21 +606,29 @@ class VoiceConverter:
                 self.text_enc_hidden_dim = 768 if self.version == "v2" else 256
                 return
 
-            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_disc":
+            if (
+                isinstance(self.cpt, dict)
+                and self.cpt.get("architecture") == "hsvc_disc"
+            ):
                 raise ValueError(
                     "Selected checkpoint is an HSVC discriminator (*_d.pth), not a generator model. "
                     "Please select the generator .pth file instead."
                 )
 
-            if isinstance(self.cpt, dict) and self.cpt.get("architecture") == "hsvc_tts":
+            if (
+                isinstance(self.cpt, dict)
+                and self.cpt.get("architecture") == "hsvc_tts"
+            ):
                 raise ValueError("Select this checkpoint in the Native HSVC TTS route.")
 
             from backend.architectures.hsvc import is_hsvc_checkpoint, require_hsvc
 
             if is_hsvc_checkpoint(self.cpt):
                 engine = require_hsvc()
-                self.net_g, self.speaker_map = engine.HSVCGenerator.from_checkpoint_dict(
-                    self.cpt, device=self.config.device
+                self.net_g, self.speaker_map = (
+                    engine.HSVCGenerator.from_checkpoint_dict(
+                        self.cpt, device=self.config.device
+                    )
                 )
                 extract_idx = getattr(engine, "extract_embedded_index", None)
                 self.embedded_index = (
@@ -682,7 +693,10 @@ class VoiceConverter:
             self.net_g = self.net_g.float().to(self.config.device)
             self.net_g.eval()
             if self._onnx_request:
-                from backend.realtime.onnx_decoder import OnnxDecoder, resolve_decoder_path
+                from backend.realtime.onnx_decoder import (
+                    OnnxDecoder,
+                    resolve_decoder_path,
+                )
 
                 path = resolve_decoder_path(
                     self.net_g.dec,

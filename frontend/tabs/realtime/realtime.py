@@ -30,9 +30,7 @@ def progress_str(remaining, total):
 
 
 model_root = os.path.join(now_dir, "logs")
-custom_embedder_root = os.path.join(
-    now_dir, "models", "embedders", "embedders_custom"
-)
+custom_embedder_root = os.path.join(now_dir, "models", "embedders", "embedders_custom")
 
 os.makedirs(custom_embedder_root, exist_ok=True)
 

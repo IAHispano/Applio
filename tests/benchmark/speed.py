@@ -55,7 +55,10 @@ def benchmark_speed(
 
     for mcfg in models_cfg:
         mname = mcfg["name"]
-        print(f"\n=== [Speed] Model={mname} | device={device} | rounds={rounds} | probe={duration_sec:.0f}s ===", flush=True)
+        print(
+            f"\n=== [Speed] Model={mname} | device={device} | rounds={rounds} | probe={duration_sec:.0f}s ===",
+            flush=True,
+        )
         runner = build_runner(mcfg, device=device)
         runner.setup()
         meta = runner.metadata()
@@ -65,7 +68,9 @@ def benchmark_speed(
             torch.cuda.reset_peak_memory_stats()
 
         # Warmup round
-        _ = runner.convert(probe_wav, BENCH_SR, target_speaker=t0_spk, target_ref_wav=ref_wav)
+        _ = runner.convert(
+            probe_wav, BENCH_SR, target_speaker=t0_spk, target_ref_wav=ref_wav
+        )
         if device.startswith("cuda") and torch.cuda.is_available():
             torch.cuda.synchronize()
 
@@ -74,7 +79,9 @@ def benchmark_speed(
             if device.startswith("cuda") and torch.cuda.is_available():
                 torch.cuda.synchronize()
             ts = time.perf_counter()
-            _ = runner.convert(probe_wav, BENCH_SR, target_speaker=t0_spk, target_ref_wav=ref_wav)
+            _ = runner.convert(
+                probe_wav, BENCH_SR, target_speaker=t0_spk, target_ref_wav=ref_wav
+            )
             if device.startswith("cuda") and torch.cuda.is_available():
                 torch.cuda.synchronize()
             times.append(time.perf_counter() - ts)
@@ -93,7 +100,9 @@ def benchmark_speed(
             chunk_ms=chunk_ms,
         )
         if st_res and st_res.get("chunk_ms_list"):
-            arr = np.asarray(st_res["chunk_ms_list"][1:] or st_res["chunk_ms_list"], dtype=np.float64)
+            arr = np.asarray(
+                st_res["chunk_ms_list"][1:] or st_res["chunk_ms_list"], dtype=np.float64
+            )
             st_p50 = round(float(np.percentile(arr, 50)), 2)
             st_p95 = round(float(np.percentile(arr, 95)), 2)
             st_max = round(float(np.max(arr)), 2)
@@ -133,7 +142,9 @@ def benchmark_speed(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Speed & Realtime Latency Benchmark for Applio VC models")
+    parser = argparse.ArgumentParser(
+        description="Speed & Realtime Latency Benchmark for Applio VC models"
+    )
     parser.add_argument("--config", type=str, default="")
     parser.add_argument("--results-dir", type=str, default="tests/benchmark/results")
     parser.add_argument("--device", type=str, default="cuda")
@@ -147,8 +158,16 @@ def main():
     if args.synthetic:
         models_cfg = [
             {"name": "Passthrough (Ref)", "kind": "passthru"},
-            {"name": "MildNoise-Baseline", "kind": "degraded_baseline", "noise_level": 0.015},
-            {"name": "HeavyNoise-Baseline", "kind": "degraded_baseline", "noise_level": 0.08},
+            {
+                "name": "MildNoise-Baseline",
+                "kind": "degraded_baseline",
+                "noise_level": 0.015,
+            },
+            {
+                "name": "HeavyNoise-Baseline",
+                "kind": "degraded_baseline",
+                "noise_level": 0.08,
+            },
         ]
     else:
         with open(args.config, encoding="utf-8") as f:

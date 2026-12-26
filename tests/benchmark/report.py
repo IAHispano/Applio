@@ -36,7 +36,9 @@ def _mean(vals: List[float]) -> float:
     return float(np.mean(clean)) if clean else float("nan")
 
 
-def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_score") -> str:
+def generate_report(
+    results_dir: str, output_md: str, primary_metric: str = "vc_score"
+) -> str:
     rows_by_model: Dict[str, List[dict]] = defaultdict(list)
     for jp in sorted(glob.glob(os.path.join(results_dir, "*.jsonl"))):
         with open(jp, encoding="utf-8") as f:
@@ -79,7 +81,9 @@ def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_
                 sample_scores[m][key] = float(val)
                 by_cc[(r["corpus"], r["condition"])].append(float(val))
 
-        all_primary = [float(r[primary_metric]) for r in rows if r.get(primary_metric) is not None]
+        all_primary = [
+            float(r[primary_metric]) for r in rows if r.get(primary_metric) is not None
+        ]
         mean_sc, ci_lo, ci_hi = bootstrap_ci(all_primary, n_resamples=1000, seed=42)
         summary[m] = {
             "score": mean_sc,
@@ -96,7 +100,12 @@ def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_
         }
 
     sig = pairwise_significance(sample_scores, alpha=0.05, higher_is_better=True)
-    ranked = sorted(summary.keys(), key=lambda m: -(summary[m]["score"] if not np.isnan(summary[m]["score"]) else -1e9))
+    ranked = sorted(
+        summary.keys(),
+        key=lambda m: -(
+            summary[m]["score"] if not np.isnan(summary[m]["score"]) else -1e9
+        ),
+    )
     corpora = sorted(corpora_set)
     conditions = sorted(cond_set)
 
@@ -147,7 +156,11 @@ def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_
             c_vals.append(_fmt(v, ".1f"))
             if cond != "clean" and not np.isnan(v):
                 deg_vals.append(v)
-        lines.append(f"| **{m}** | " + " | ".join(c_vals) + f" | **{_fmt(_mean(deg_vals), '.1f')}** |")
+        lines.append(
+            f"| **{m}** | "
+            + " | ".join(c_vals)
+            + f" | **{_fmt(_mean(deg_vals), '.1f')}** |"
+        )
 
     # 3. Per-Corpus Breakdown Matrix
     lines += [
@@ -159,7 +172,13 @@ def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_
     ]
     for m in ranked:
         rows = rows_by_model[m]
-        vals = [_fmt(_mean([r.get(primary_metric) for r in rows if r["corpus"] == corp]), ".1f") for corp in corpora]
+        vals = [
+            _fmt(
+                _mean([r.get(primary_metric) for r in rows if r["corpus"] == corp]),
+                ".1f",
+            )
+            for corp in corpora
+        ]
         lines.append(f"| **{m}** | " + " | ".join(vals) + " |")
 
     # 4. Acoustic Stress, Realtime Streaming Latency & Model Footprint
@@ -196,7 +215,9 @@ def generate_report(results_dir: str, output_md: str, primary_metric: str = "vc_
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate BENCHMARK.md from benchmark results")
+    parser = argparse.ArgumentParser(
+        description="Generate BENCHMARK.md from benchmark results"
+    )
     parser.add_argument("--results-dir", type=str, default="tests/benchmark/results")
     parser.add_argument("--output", type=str, default="tests/benchmark/BENCHMARK.md")
     parser.add_argument("--metric", type=str, default="vc_score")

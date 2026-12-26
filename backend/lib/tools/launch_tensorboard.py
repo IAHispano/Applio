@@ -40,7 +40,9 @@ def _build_pinned_query(logs_root: str) -> str:
                     if mt > latest_mtime:
                         latest_mtime = mt
                         is_hsvc = any(
-                            f.startswith("hsvc_") or f.endswith("_hsvc.pth") or f == "hsvc_resume.pt"
+                            f.startswith("hsvc_")
+                            or f.endswith("_hsvc.pth")
+                            or f == "hsvc_resume.pt"
                             for f in files
                         )
                         if not is_hsvc:
@@ -60,7 +62,14 @@ def _build_pinned_query(logs_root: str) -> str:
                                 if os.path.isfile(mi_path):
                                     try:
                                         with open(mi_path, encoding="utf-8") as mf:
-                                            if str(json.load(mf).get("architecture", "")).lower() == "hsvc":
+                                            if (
+                                                str(
+                                                    json.load(mf).get(
+                                                        "architecture", ""
+                                                    )
+                                                ).lower()
+                                                == "hsvc"
+                                            ):
                                                 is_hsvc = True
                                                 break
                                     except Exception:
@@ -69,7 +78,9 @@ def _build_pinned_query(logs_root: str) -> str:
     except Exception:
         pass
     cards = hsvc_cards if latest_is_hsvc else rvc_cards
-    return "?pinnedCards=" + urllib.parse.quote(json.dumps(cards, separators=(",", ":")))
+    return "?pinnedCards=" + urllib.parse.quote(
+        json.dumps(cards, separators=(",", ":"))
+    )
 
 
 def get_tb_url():
