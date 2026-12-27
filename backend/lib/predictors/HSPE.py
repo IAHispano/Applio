@@ -116,7 +116,7 @@ class HSPEPredictor:
             providers=providers,
         )
         meta = self.session.get_modelmeta().custom_metadata_map or {}
-        self.causal = meta.get("causal", "0") == "1"
+        self.causal = meta.get("causal", "").strip().lower() in ("1", "true")
 
     def _run(self, audio: np.ndarray, fmin: float, fmax: float):
         pitch, confidence = self.session.run(
