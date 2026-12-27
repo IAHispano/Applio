@@ -437,7 +437,14 @@ class Pipeline:
                     feats, index, big_npy, index_rate
                 )
             elif embedded_index is not None and index_rate > 0:
-                feats = embedded_index.retrieve_torch(feats, index_rate)
+                if self.is_hsvc:
+                    # Avoid double-attenuating unvoiced frames when Applio's own protect slider runs below
+                    f0_for_idx = None if (pitch_guidance and protect < 0.5) else pitchf
+                    feats = embedded_index.retrieve_torch(
+                        feats, index_rate, f0_100=f0_for_idx, adaptive=True
+                    )
+                else:
+                    feats = embedded_index.retrieve_torch(feats, index_rate)
             # feature upsampling (HSVC uses linear interpolation to exact frame count to avoid 20ms staircase & chunk-seam truncation)
             is_hsvc = self.is_hsvc
             if is_hsvc:
