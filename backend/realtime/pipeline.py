@@ -22,7 +22,7 @@ from backend.realtime.utils.fcpe import RealtimeMel, local_decoder
 from backend.configs.config import inference_config
 from backend.infer.pipeline import Autotune
 from backend.architectures.rvc.synthesizers import Synthesizer
-from backend.lib.predictors.f0 import FCPE, RMVPE, SWIFT
+from backend.lib.predictors.f0 import FCPE, HSPE, RMVPE, SWIFT
 from backend.lib.utils import (
     load_embedding,
     HubertModelWithFinalProj,
@@ -389,6 +389,14 @@ class Realtime_Pipeline:
                 sample_rate=self.sample_rate,
                 hop_size=self.window,
             )
+        elif f0_method in ("hspe", "hspe-fast", "hspe_fast"):
+            variant = "fast" if f0_method in ("hspe-fast", "hspe_fast") else "offline"
+            f0_model = HSPE(
+                device=self.device,
+                variant=variant,
+                sample_rate=self.sample_rate,
+                hop_size=self.window,
+            )
         elif self.f0_method == "crepe":
             f0_model = None
 
@@ -421,6 +429,16 @@ class Realtime_Pipeline:
                 threshold=0.006,
             ).squeeze()
         elif self.f0_method in ("swift", "swiftf0", "swift-f0"):
+            p_len = x.shape[0] // self.window
+            f0 = self.f0_model.get_f0(
+                x,
+                p_len=p_len,
+                f0_min=self.f0_min,
+                f0_max=self.f0_max,
+                filter_radius=0.5,
+            )
+            f0 = torch.from_numpy(f0).float().to(self.device)
+        elif self.f0_method in ("hspe", "hspe-fast", "hspe_fast"):
             p_len = x.shape[0] // self.window
             f0 = self.f0_model.get_f0(
                 x,
@@ -559,6 +577,10 @@ class Realtime_Pipeline:
                     # Keep the default 250ms block's 300ms analysis history even
                     # when streaming much smaller blocks; no lookahead is added.
                     f0_frame = max(f0_frame, 4800)
+                elif self.f0_method in ("hspe", "hspe-fast", "hspe_fast"):
+                    # Keep at least 400ms of past context for dilated TCN/GRU
+                    # reverb modeling without adding lookahead.
+                    f0_frame = max(f0_frame, 6400)
                 f0_frame = min(f0_frame, audio.shape[0])
 
                 f0_coarse_new, f0_new = self.get_f0(
@@ -589,7 +611,10 @@ class Realtime_Pipeline:
                 pitchf[-interior_f.shape[0] :] = interior_f
                 if vuv_buffer is not None:
                     vuv_raw = getattr(self.f0_model, "last_vuv_conf", None)
-                    if self.f0_method == "rmvpe" and vuv_raw is not None:
+                    if (
+                        self.f0_method in ("rmvpe", "hspe", "hspe-fast", "hspe_fast")
+                        and vuv_raw is not None
+                    ):
                         vuv_new = torch.as_tensor(vuv_raw, device=self.device, dtype=self.dtype)
                         interior_vuv = vuv_new[3:-1] if vuv_new.shape[0] > 4 else vuv_new
                     else:

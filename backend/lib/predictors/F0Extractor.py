@@ -5,7 +5,7 @@ import numpy as np
 import torch
 
 from backend.lib.predictors.chunking import extract_pitch
-from backend.lib.predictors.f0 import RMVPE, SWIFT
+from backend.lib.predictors.f0 import HSPE, RMVPE, SWIFT
 from backend.configs.config import Config
 
 
@@ -59,6 +59,10 @@ class F0Extractor:
             f0 = predictor.get_f0(self.wav16k)
         elif method in ("swift", "swiftf0", "swift-f0"):
             predictor = SWIFT(device=self.config.device)
+            f0 = predictor.get_f0(self.wav16k, f0_min=self.f0_min, f0_max=self.f0_max)
+        elif method in ("hspe", "hspe-fast", "hspe_fast"):
+            variant = "fast" if method in ("hspe-fast", "hspe_fast") else "offline"
+            predictor = HSPE(device=self.config.device, variant=variant)
             f0 = predictor.get_f0(self.wav16k, f0_min=self.f0_min, f0_max=self.f0_max)
 
         else:

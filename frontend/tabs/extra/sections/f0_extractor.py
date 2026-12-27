@@ -56,7 +56,7 @@ def f0_extractor_tab():
             info=i18n(
                 "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."
             ),
-            choices=["crepe", "fcpe", "rmvpe"],
+            choices=["crepe", "fcpe", "rmvpe", "swift", "hspe", "hspe-fast"],
             value="rmvpe",
         )
     with step_card(

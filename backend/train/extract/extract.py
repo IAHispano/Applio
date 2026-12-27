@@ -24,7 +24,14 @@ sys.path.append(os.path.join(now_dir))
 # Zluda hijack
 import backend.lib.zluda
 from backend.configs.config import Config
-from backend.lib.predictors.f0 import CREPE, FCPE, RMVPE, SWIFT, load_high_register_settings
+from backend.lib.predictors.f0 import (
+    CREPE,
+    FCPE,
+    HSPE,
+    RMVPE,
+    SWIFT,
+    load_high_register_settings,
+)
 from backend.lib.sample_rate import resolve_sample_rate
 from backend.lib.utils import load_audio, load_embedding
 from backend.train.extract.preparing_files import generate_config, generate_filelist
@@ -84,6 +91,14 @@ class FeatureInput:
             self.model = SWIFT(
                 device=self.device, sample_rate=self.sample_rate, hop_size=self.hop_size
             )
+        elif f0_method in ("hspe", "hspe-fast", "hspe_fast"):
+            variant = "fast" if f0_method in ("hspe-fast", "hspe_fast") else "offline"
+            self.model = HSPE(
+                device=self.device,
+                variant=variant,
+                sample_rate=self.sample_rate,
+                hop_size=self.hop_size,
+            )
         self.f0_method = f0_method
 
     def compute_f0(self, x, p_len=None):
@@ -93,7 +108,7 @@ class FeatureInput:
             f0 = self.model.get_f0(x, filter_radius=0.03)
         elif self.f0_method == "fcpe":
             f0 = self.model.get_f0(x, p_len, filter_radius=0.006)
-        elif self.f0_method in ("swift", "swiftf0", "swift-f0"):
+        elif self.f0_method in ("swift", "swiftf0", "swift-f0", "hspe", "hspe-fast", "hspe_fast"):
             f0 = self.model.get_f0(
                 x,
                 p_len=p_len,

@@ -16,7 +16,7 @@ from torch import Tensor
 now_dir = os.getcwd()
 sys.path.append(now_dir)
 
-from backend.lib.predictors.f0 import CREPE, FCPE, RMVPE, SWIFT
+from backend.lib.predictors.f0 import CREPE, FCPE, HSPE, RMVPE, SWIFT
 
 import logging
 
@@ -311,6 +311,25 @@ class Pipeline:
                 f0_max=self.f0_max,
                 filter_radius=0.5,
             )
+        elif f0_method in ("hspe", "hspe-fast", "hspe_fast"):
+            key = "hspe-fast" if f0_method in ("hspe-fast", "hspe_fast") else "hspe"
+            variant = "fast" if key == "hspe-fast" else "offline"
+            if key not in self.f0_models:
+                self.f0_models[key] = HSPE(
+                    device=pitch_device,
+                    variant=variant,
+                    sample_rate=self.sample_rate,
+                    hop_size=self.window,
+                )
+            hspe_model = self.f0_models[key]
+            f0 = hspe_model.get_f0(
+                x,
+                p_len=p_len,
+                f0_min=self.f0_min,
+                f0_max=self.f0_max,
+                filter_radius=0.5,
+            )
+            self._last_vuv_conf = getattr(hspe_model, "last_vuv_conf", None)
 
         # f0 adjustments
         if f0_autotune is True:
