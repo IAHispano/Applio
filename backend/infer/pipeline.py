@@ -227,7 +227,7 @@ class Pipeline:
         self,
         x,
         p_len,
-        f0_method: str = "auto",
+        f0_method: str = "hspe",
         pitch: int = 0,
         f0_autotune: bool = False,
         f0_autotune_strength: float = 1.0,

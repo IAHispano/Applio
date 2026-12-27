@@ -316,7 +316,7 @@ def tts_tab():
                         "hspe",
                         "hspe-fast",
                     ],
-                    value="auto",
+                    value="hspe",
                     interactive=True,
                 )
                 embedder_model = gr.Dropdown(

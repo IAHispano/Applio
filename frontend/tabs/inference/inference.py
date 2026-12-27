@@ -835,7 +835,7 @@ def inference_tab():
                                 "hspe",
                                 "hspe-fast",
                             ],
-                            value="auto",
+                            value="hspe",
                             interactive=True,
                         )
                         embedder_model = gr.Dropdown(
@@ -1276,7 +1276,7 @@ def inference_tab():
                                 "hspe",
                                 "hspe-fast",
                             ],
-                            value="auto",
+                            value="hspe",
                             interactive=True,
                         )
                         embedder_model_batch = gr.Dropdown(

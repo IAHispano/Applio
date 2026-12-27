@@ -1279,7 +1279,7 @@ def realtime_tab():
                     f0_method = gr.Dropdown(
                         filterable=False,
                         choices=["rmvpe", "fcpe", "crepe", "swift", "hspe", "hspe-fast"],
-                        value="fcpe",
+                        value="hspe-fast",
                         label=i18n("Pitch extraction algorithm"),
                         info=i18n(
                             "Pitch extraction algorithm to use for the audio conversion. The default algorithm is rmvpe, which is recommended for most cases."

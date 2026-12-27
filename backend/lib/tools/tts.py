@@ -61,7 +61,7 @@ def run_tts_cli():
     parser.add_argument("--index-rate", type=float, default=0.75)
     parser.add_argument("--volume-envelope", type=float, default=1.0)
     parser.add_argument("--protect", type=float, default=0.5)
-    parser.add_argument("--f0-method", default="rmvpe")
+    parser.add_argument("--f0-method", default="hspe")
     parser.add_argument("--export-format", default="WAV")
     parser.add_argument("--embedder-model", default="contentvec")
     parser.add_argument("--embedder-model-custom", default=None)

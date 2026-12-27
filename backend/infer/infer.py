@@ -152,7 +152,7 @@ class VoiceConverter:
         model_path: str,
         index_path: str,
         pitch: int = 0,
-        f0_method: str = "auto",
+        f0_method: str = "hspe",
         index_rate: float = 0.75,
         volume_envelope: float = 1.0,
         protect: float = 0.5,

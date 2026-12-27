@@ -538,7 +538,7 @@ def run_hsvc_prepare_script(
     normalization_mode: str = "active_rms",
     embedder_model: str = "spin-v2",
     embedder_model_custom: str = None,
-    f0_method: str = "rmvpe",
+    f0_method: str = "hspe",
     filter_bad_slices: bool = True,
     batch_size: int = 8,
 ):
@@ -576,7 +576,7 @@ def run_hsvc_prepare_script(
     if norm_arg not in ("active_rms", "pre", "post", "none"):
         norm_arg = "active_rms"
 
-    f0_arg = str(f0_method or "rmvpe").strip().lower().replace("-", "_")
+    f0_arg = str(f0_method or "hspe").strip().lower().replace("-", "_")
     if f0_arg not in ("rmvpe", "rmvpe_high", "swiftf0", "hybrid", "hspe", "hspe_fast"):
         f0_arg = "rmvpe"
     local_hspe = os.path.join(
@@ -1511,7 +1511,7 @@ def preprocess(**kwargs):
 @click.option(
     "--f0-method",
     type=click.Choice(["rmvpe", "rmvpe_high", "swiftf0", "hybrid", "hspe", "hspe_fast"]),
-    default="rmvpe",
+    default="hspe",
     help="Pitch/voicing extractor (rmvpe_high extends soprano tracking to 2 kHz; hspe/hspe_fast use native 100 Hz ONNX HSPE; hybrid suppresses reverb/chord false voicing).",
 )
 @click.option(
@@ -1547,7 +1547,7 @@ def hsvc_prepare(**kwargs):
 @click.option(
     "--f0-method",
     type=click.Choice(["crepe", "rmvpe", "fcpe", "swift", "hspe", "hspe-fast"]),
-    default="rmvpe",
+    default="hspe",
     help="Pitch extraction method.",
 )
 @click.option(

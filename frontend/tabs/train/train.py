@@ -671,7 +671,7 @@ def train_tab():
                         "swiftf0: ultra-fast ONNX · hybrid: RMVPE pitch + SwiftF0 voicing consensus."
                     ),
                     choices=["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"],
-                    value="rmvpe",
+                    value="hspe",
                     interactive=True,
                 )
                 hsvc_embedder_model = gr.Dropdown(
@@ -724,7 +724,7 @@ def train_tab():
                     "hspe-fast",
                     # "fcpe"
                 ],
-                value="rmvpe",
+                value="hspe",
                 interactive=True,
             )
 
