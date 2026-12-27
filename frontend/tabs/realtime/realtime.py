@@ -1278,7 +1278,7 @@ def realtime_tab():
                     )
                     f0_method = gr.Dropdown(
                         filterable=False,
-                        choices=["rmvpe", "fcpe", "crepe", "swift"],
+                        choices=["rmvpe", "fcpe", "crepe", "swift", "hspe", "hspe-fast"],
                         value="fcpe",
                         label=i18n("Pitch extraction algorithm"),
                         info=i18n(

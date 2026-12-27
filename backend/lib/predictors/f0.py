@@ -274,3 +274,46 @@ class SWIFT:
 
 Swift = SWIFT
 SwiftF0 = SWIFT
+
+
+class HSPE:
+    def __init__(
+        self,
+        device="cpu",
+        variant="offline",
+        model_name=None,
+        sample_rate=16000,
+        hop_size=160,
+    ):
+        self.device = device
+        self.variant = variant
+        self.sample_rate = sample_rate
+        self.hop_size = hop_size
+        self.last_vuv_conf = None
+        if model_name is None:
+            model_name = (
+                "hspe_fast.onnx"
+                if str(variant).strip().lower() in ("fast", "hspe-fast", "hspe_fast")
+                else "hspe_offline.onnx"
+            )
+        model_path = os.path.join("models", "predictors", model_name)
+        from backend.lib.predictors.HSPE import HSPEPredictor
+
+        self.model = HSPEPredictor(
+            model_path=model_path,
+            variant=variant,
+            device=self.device,
+        )
+
+    def get_f0(self, x, p_len=None, f0_min=50, f0_max=1100, filter_radius=0.5):
+        f0, vuv = self.model.infer_from_audio_with_vuv(
+            x,
+            sample_rate=self.sample_rate,
+            p_len=p_len,
+            hop_size=self.hop_size,
+            f0_min=f0_min,
+            f0_max=f0_max,
+            thred=filter_radius,
+        )
+        self.last_vuv_conf = vuv
+        return f0
