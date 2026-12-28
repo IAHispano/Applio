@@ -292,9 +292,9 @@ class HSPE:
         self.last_vuv_conf = None
         if model_name is None:
             model_name = (
-                "hspe_fast.onnx"
+                "hspe_fast_v1.1.0.onnx"
                 if str(variant).strip().lower() in ("fast", "hspe-fast", "hspe_fast")
-                else "hspe_offline.onnx"
+                else "hspe_offline_v1.1.0.onnx"
             )
         model_path = os.path.join("models", "predictors", model_name)
         from backend.lib.predictors.HSPE import HSPEPredictor

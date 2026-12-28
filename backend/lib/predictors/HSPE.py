@@ -14,12 +14,17 @@ FAST_LEFT_FRAMES = 112
 FAST_RIGHT_FRAMES = 4
 SILENCE_PEAK = 1e-3
 
+_WEIGHTS = {
+    "hspe_offline_v1.1.0.onnx": ("hspe_offline.onnx", "82f69f75b8fdaf7ed298efa20b332691d192c2006d76855d542a14fc379bf644"),
+    "hspe_fast_v1.1.0.onnx": ("hspe_fast.onnx", "67a4a3c0bcac9dda551c8f80f4e24a98ae11b467c85e05a5740866104a317aae"),
+}
+
 _VARIANT_FILES = {
-    "offline": "hspe_offline.onnx",
-    "hspe": "hspe_offline.onnx",
-    "fast": "hspe_fast.onnx",
-    "hspe-fast": "hspe_fast.onnx",
-    "hspe_fast": "hspe_fast.onnx",
+    "offline": "hspe_offline_v1.1.0.onnx",
+    "hspe": "hspe_offline_v1.1.0.onnx",
+    "fast": "hspe_fast_v1.1.0.onnx",
+    "hspe-fast": "hspe_fast_v1.1.0.onnx",
+    "hspe_fast": "hspe_fast_v1.1.0.onnx",
 }
 
 
@@ -54,8 +59,8 @@ def _to_mono(audio) -> np.ndarray:
 class HSPEPredictor:
     """
     HSPE / HSPE-Fast native 100 Hz ONNX pitch and calibrated confidence predictor.
-    Supports offline (`hspe_offline.onnx`, 4.49 MB) and causal low-latency
-    (`hspe_fast.onnx`, 0.97 MB, 40 ms lookahead) variants.
+    Supports offline (`hspe_offline_v1.1.0.onnx`, 4.49 MB) and causal low-latency
+    (`hspe_fast_v1.1.0.onnx`, 0.97 MB, 40 ms lookahead) variants.
     """
 
     def __init__(
@@ -67,7 +72,7 @@ class HSPEPredictor:
         spin: bool = False,
     ):
         filename = _VARIANT_FILES.get(
-            str(variant or "offline").strip().lower(), "hspe_offline.onnx"
+            str(variant or "offline").strip().lower(), "hspe_offline_v1.1.0.onnx"
         )
         if model_path is None or not os.path.exists(model_path):
             candidates = [
@@ -82,12 +87,13 @@ class HSPEPredictor:
         if model_path is None or not os.path.exists(model_path):
             target_path = os.path.join("models", "predictors", filename)
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
-            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/{filename}"
+            remote_name, digest = _WEIGHTS[filename]
+            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/v1.1.0/{remote_name}"
             try:
                 from backend.lib.tools.http_download import download_http
 
                 print(f"Downloading HSPE ONNX model from {url}...")
-                download_http(url, target_path)
+                download_http(url, target_path, sha256=digest)
                 model_path = target_path
             except Exception as e:
                 raise FileNotFoundError(
@@ -118,15 +124,22 @@ class HSPEPredictor:
         meta = self.session.get_modelmeta().custom_metadata_map or {}
         self.causal = meta.get("causal", "").strip().lower() in ("1", "true")
 
-    def _run(self, audio: np.ndarray, fmin: float, fmax: float):
-        pitch, confidence = self.session.run(
-            ["pitch", "confidence"],
-            {
-                "audio": audio[None, :].astype(np.float32, copy=False),
-                "fmin": np.asarray(fmin, dtype=np.float32),
-                "fmax": np.asarray(fmax, dtype=np.float32),
-            },
+        self._stateful = self.causal and any(
+            x.name == "history" for x in self.session.get_overridable_initializers()
         )
+
+    def _run(self, audio, fmin, fmax, history, save_state):
+        inputs = {
+            "audio": audio[None, :].astype(np.float32, copy=False),
+            "fmin": np.asarray(fmin, dtype=np.float32),
+            "fmax": np.asarray(fmax, dtype=np.float32),
+        }
+        if history is not None:
+            inputs["history"] = history
+        names = ["pitch", "confidence"]
+        if self._stateful and save_state:
+            names.append("states")
+        pitch, confidence, *states = self.session.run(names, inputs)
         pitch = np.asarray(pitch[0], dtype=np.float64)
         confidence = np.asarray(confidence[0], dtype=np.float64)
         n = len(confidence)
@@ -141,7 +154,7 @@ class HSPEPredictor:
                     dtype=np.float64,
                 )
             confidence[peaks < SILENCE_PEAK] = 0.0
-        return pitch, confidence
+        return pitch, confidence, states[0] if states else None
 
     def detect(
         self,
@@ -186,6 +199,7 @@ class HSPEPredictor:
         left_pad = FAST_LEFT_FRAMES if self.causal else OFFLINE_LEFT_FRAMES
         right_pad = FAST_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
         parts = []
+        history = None
         for start in range(0, n, OFFLINE_WINDOW_FRAMES):
             end = min(start + OFFLINE_WINDOW_FRAMES, n)
             left = max(0, start - left_pad)
@@ -194,7 +208,10 @@ class HSPEPredictor:
                 if end < n
                 else signal[left * HOP :]
             )
-            pw, cw = self._run(window, fmin, fmax)
+            pw, cw, states = self._run(window, fmin, fmax, history, end < n)
+            if states is not None:
+                # Carry only committed frames across overlapping windows.
+                history = states[:, max(0, end - left_pad) - left : end - left].copy()
             parts.append((pw[start - left : end - left], cw[start - left : end - left]))
 
         pitch = np.concatenate([part[0] for part in parts])
