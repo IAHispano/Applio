@@ -52,7 +52,7 @@ current_script_directory = os.path.dirname(os.path.realpath(__file__))
 if current_script_directory not in sys.path:
     sys.path.append(current_script_directory)
 
-from backend.lib.user_config import get_logs_dir
+from backend.lib.user_config import get_logs_dir, load_config
 from backend.lib.sample_rate import resolve_sample_rate
 
 logs_path = get_logs_dir()
@@ -825,6 +825,15 @@ def run_train_script(
         else:
             pg, pd = "", ""
 
+        try:
+            configured_precision = str(
+                load_config().get("precision", "auto") or "auto"
+            ).strip().lower()
+        except Exception:
+            configured_precision = "auto"
+        if configured_precision not in ("auto", "fp32", "fp16", "bf16"):
+            configured_precision = "auto"
+
         exp_dir = os.path.join(logs_path, model_name)
         command = [
             python,
@@ -841,6 +850,14 @@ def run_train_script(
             "--base-discriminator", str(pd),
             "--gpu", str(gpu),
         ]
+        try:
+            import inspect
+            from hsvc.vc.train import train_hsvc as _train_hsvc_fn
+
+            if "precision" in inspect.signature(_train_hsvc_fn).parameters:
+                command.extend(["--precision", configured_precision])
+        except Exception:
+            pass
         if save_only_latest:
             command.append("--save-only-latest")
         if save_every_weights:
@@ -852,7 +869,9 @@ def run_train_script(
         if str(index_algorithm or "").strip().lower() == "skip":
             command.append("--no-embed-index")
 
-        result = run_quiet(command)
+        train_env = os.environ.copy()
+        train_env.setdefault("HSVC_PRECISION", configured_precision)
+        result = run_quiet(command, env=train_env)
         if result.returncode != 0:
             return f"HSVC training failed for model {model_name}. Please check the console logs for more details."
         if shutdown_check:
