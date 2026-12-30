@@ -18,6 +18,7 @@ def _build_pinned_query(logs_root: str) -> str:
     hsvc_cards = [
         {"plugin": "scalars", "tag": "01_Overview/mel_loss"},
         {"plugin": "scalars", "tag": "01_Overview/stft_mag_loss"},
+        {"plugin": "scalars", "tag": "01_Overview/recon_loss"},
         {"plugin": "scalars", "tag": "01_Overview/rms_dynamics_corr"},
         {"plugin": "scalars", "tag": "01_Overview/silence_floor_dbfs"},
         {"plugin": "scalars", "tag": "01_Overview/generator_total"},

@@ -3,7 +3,7 @@
 from importlib import import_module
 import re
 
-MIN_HSVC_VERSION = (5, 2, 4)
+MIN_HSVC_VERSION = (5, 2, 5)
 _warned_outdated_hsvc = False
 
 
