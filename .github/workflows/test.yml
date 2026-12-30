@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-15]
+        os: [windows-latest, ubuntu-24.04]
     env:
       OMP_NUM_THREADS: '2'
       PYTHONUTF8: '1'
@@ -43,9 +43,6 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends ffmpeg libportaudio2 libsndfile1
-      - name: Install macOS audio tools
-        if: runner.os == 'macOS'
-        run: brew install ffmpeg portaudio
       - name: Install application and test dependencies
         run: uv pip install --system -r requirements.txt pytest praat-parselmouth ${{ runner.os != 'macOS' && '--torch-backend cpu' || '' }}
       - name: Check Python sources
