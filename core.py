@@ -118,7 +118,7 @@ def _base_infer_kwargs(
     index_rate=0.3,
     volume_envelope=1.0,
     protect=0.33,
-    f0_method="auto",
+    f0_method="rmvpe",
     pth_path="",
     index_path="",
     f0_autotune=False,
@@ -538,7 +538,7 @@ def run_hsvc_prepare_script(
     normalization_mode: str = "active_rms",
     embedder_model: str = "spin-v2",
     embedder_model_custom: str = None,
-    f0_method: str = "hspe",
+    f0_method: str = "rmvpe",
     filter_bad_slices: bool = True,
     batch_size: int = 8,
 ):
@@ -576,9 +576,16 @@ def run_hsvc_prepare_script(
     if norm_arg not in ("active_rms", "pre", "post", "none"):
         norm_arg = "active_rms"
 
-    f0_arg = str(f0_method or "hspe").strip().lower().replace("-", "_")
+    f0_arg = str(f0_method or "rmvpe").strip().lower().replace("-", "_")
     if f0_arg not in ("rmvpe", "rmvpe_high", "swiftf0", "hybrid", "hspe", "hspe_fast"):
         f0_arg = "rmvpe"
+    try:
+        from hsvc.vc.prepare import F0_METHODS as _prepare_f0_methods
+
+        if _prepare_f0_methods and f0_arg not in _prepare_f0_methods:
+            f0_arg = "rmvpe"
+    except Exception:
+        pass
     local_hspe = os.path.join(
         current_script_directory,
         "models",
@@ -1175,8 +1182,8 @@ def _infer_opts(func):
                     "hybrid[crepe+rmvpe+fcpe]",
                 ]
             ),
-            default="auto",
-            help="Auto uses RMVPE and checks uncertain HSVC notes with SwiftF0.",
+            default="rmvpe",
+            help="Pitch extraction algorithm (default: rmvpe; auto uses RMVPE and checks uncertain HSVC notes with SwiftF0).",
         ),
         click.option(
             "--f0-autotune",
@@ -1530,7 +1537,7 @@ def preprocess(**kwargs):
 @click.option(
     "--f0-method",
     type=click.Choice(["rmvpe", "rmvpe_high", "swiftf0", "hybrid", "hspe", "hspe_fast"]),
-    default="hspe",
+    default="rmvpe",
     help="Pitch/voicing extractor (rmvpe_high extends soprano tracking to 2 kHz; hspe/hspe_fast use native 100 Hz ONNX HSPE; hybrid suppresses reverb/chord false voicing).",
 )
 @click.option(
@@ -1566,7 +1573,7 @@ def hsvc_prepare(**kwargs):
 @click.option(
     "--f0-method",
     type=click.Choice(["crepe", "rmvpe", "fcpe", "swift", "hspe", "hspe-fast"]),
-    default="hspe",
+    default="rmvpe",
     help="Pitch extraction method.",
 )
 @click.option(

@@ -9,7 +9,9 @@ FRAME_PERIOD = HOP / SAMPLE_RATE
 FMIN = 32.70319566257483
 FMAX = 2134.0
 OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
-OFFLINE_WINDOW_FRAMES = 3000
+OFFLINE_WINDOW_FRAMES = 250
+FAST_WINDOW_FRAMES = 200
+WINDOW_FADE_FRAMES = 25
 FAST_LEFT_FRAMES = 112
 FAST_RIGHT_FRAMES = 4
 SILENCE_PEAK = 1e-5
@@ -125,9 +127,12 @@ class HSPEPredictor:
         self.causal = meta.get("causal", "").strip().lower() in ("1", "true")
         self._fast_left_frames = int(meta.get("stream_left_frames", FAST_LEFT_FRAMES))
 
-        self._stateful = self.causal and any(
+        has_state_io = self.causal and any(
             x.name == "history" for x in self.session.get_overridable_initializers()
         )
+        # V2.0 Fast exports (stream_left_frames == 151) use bounded rolling audio
+        # context rather than unbounded GRU history carry to prevent long-stream drift.
+        self._stateful = has_state_io and self._fast_left_frames < 120
 
     def _run(self, audio, fmin, fmax, history, save_state):
         inputs = {
@@ -197,26 +202,70 @@ class HSPEPredictor:
             fmin, fmax = FMIN, FMAX
 
         n = max(1, len(signal) // HOP)
-        left_pad = self._fast_left_frames if self.causal else OFFLINE_LEFT_FRAMES
-        right_pad = FAST_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
-        parts = []
-        history = None
-        for start in range(0, n, OFFLINE_WINDOW_FRAMES):
-            end = min(start + OFFLINE_WINDOW_FRAMES, n)
-            left = max(0, start - left_pad)
-            window = (
-                signal[left * HOP : (end + right_pad) * HOP]
-                if end < n
-                else signal[left * HOP :]
-            )
-            pw, cw, states = self._run(window, fmin, fmax, history, end < n)
-            if states is not None:
-                # Carry only committed frames across overlapping windows.
-                history = states[:, max(0, end - left_pad) - left : end - left].copy()
-            parts.append((pw[start - left : end - left], cw[start - left : end - left]))
+        win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
+        if n <= win_frames:
+            pitch, confidence, _ = self._run(signal, fmin, fmax, None, False)
+        else:
+            left_pad = self._fast_left_frames if self.causal else OFFLINE_LEFT_FRAMES
+            right_pad = FAST_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
+            fade = min(WINDOW_FADE_FRAMES, win_frames // 2)
+            step = win_frames - fade
+            pitch = np.zeros(n, dtype=np.float64)
+            confidence = np.zeros(n, dtype=np.float64)
+            w_acc = np.zeros(n, dtype=np.float64)
+            pos = 0
+            while pos < n:
+                end = min(pos + win_frames, n)
+                left = max(0, pos - left_pad)
+                right = (
+                    min(len(signal), (end + right_pad) * HOP)
+                    if end < n
+                    else len(signal)
+                )
+                pw, cw, _ = self._run(
+                    signal[left * HOP : right], fmin, fmax, None, False
+                )
+                ps = pw[pos - left : end - left]
+                cs = cw[pos - left : end - left]
+                m = len(ps)
+                if m > 0:
+                    w = np.ones(m, dtype=np.float64)
+                    if pos > 0 and fade > 0:
+                        k = min(fade, m)
+                        w[:k] = np.linspace(0.5 / k, 1.0 - 0.5 / k, k)
+                    if end < n and fade > 0:
+                        k = min(fade, m)
+                        w[m - k :] = np.minimum(
+                            w[m - k :], np.linspace(1.0 - 0.5 / k, 0.5 / k, k)
+                        )
+                    sl = slice(pos, pos + m)
+                    prev_w = w_acc[sl]
+                    has_prev = prev_w > 0
+                    tot_w = prev_w + w
+                    agree = has_prev & (
+                        np.abs(
+                            np.log(np.maximum(ps, 1.0) / np.maximum(pitch[sl], 1.0))
+                        )
+                        < 0.12
+                    )
+                    p_dom = np.where(~has_prev | (w >= prev_w), ps, pitch[sl])
+                    p_blend = np.exp(
+                        (
+                            prev_w * np.log(np.maximum(pitch[sl], 1.0))
+                            + w * np.log(np.maximum(ps, 1.0))
+                        )
+                        / np.maximum(tot_w, 1e-12)
+                    )
+                    pitch[sl] = np.where(agree, p_blend, p_dom)
+                    confidence[sl] = (prev_w * confidence[sl] + w * cs) / np.maximum(
+                        tot_w, 1e-12
+                    )
+                    w_acc[sl] = tot_w
+                if end == n:
+                    break
+                pos += step
 
-        pitch = np.concatenate([part[0] for part in parts])
-        confidence = np.clip(np.concatenate([part[1] for part in parts]), 0.0, 1.0)
+        confidence = np.clip(confidence, 0.0, 1.0)
         timestamps = np.arange(len(pitch), dtype=np.float64) * FRAME_PERIOD
         return timestamps, pitch, confidence
 

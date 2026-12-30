@@ -667,11 +667,10 @@ def train_tab():
                     label=i18n("HSVC Pitch & Voicing Frontend"),
                     info=i18n(
                         "rmvpe: default v2 parity · rmvpe_high: extends soprano/whistle tracking to 2 kHz · "
-                        "hspe / hspe_fast: native 100 Hz ONNX pitch & confidence · "
                         "swiftf0: ultra-fast ONNX · hybrid: RMVPE pitch + SwiftF0 voicing consensus."
                     ),
-                    choices=["rmvpe", "rmvpe_high", "hspe", "hspe_fast", "swiftf0", "hybrid"],
-                    value="hspe",
+                    choices=["rmvpe", "rmvpe_high", "swiftf0", "hybrid"],
+                    value="rmvpe",
                     interactive=True,
                 )
                 hsvc_embedder_model = gr.Dropdown(
@@ -720,11 +719,9 @@ def train_tab():
                 choices=[
                     "crepe",
                     "rmvpe",
-                    "hspe",
-                    "hspe-fast",
                     # "fcpe"
                 ],
-                value="hspe",
+                value="rmvpe",
                 interactive=True,
             )
 

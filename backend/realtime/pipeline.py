@@ -227,7 +227,7 @@ class Realtime_Pipeline:
         hubert_model: HubertModelWithFinalProj = None,
         index=None,
         big_tsr=None,
-        f0_method: str = "hspe-fast",
+        f0_method: str = "swift",
         sid: int = 0,
     ):
         self.vc = vc
@@ -320,7 +320,7 @@ class Realtime_Pipeline:
         # Unvoiced frames must stay unvoiced, including inside a CUDA graph.
         return torch.where(f0 > 0, f0 + (nearest - f0) * f0_autotune_strength, f0)
 
-    def setup_f0(self, f0_method: str = "hspe-fast"):
+    def setup_f0(self, f0_method: str = "swift"):
         if not self.use_f0:
             return None
         if f0_method == "rmvpe":
@@ -1059,7 +1059,7 @@ class Realtime_Pipeline:
 def create_pipeline(
     model_path: str = None,
     index_path: str = None,
-    f0_method: str = "hspe-fast",
+    f0_method: str = "swift",
     embedder_model: str = None,
     embedder_model_custom: str = None,
     # device: str = "cuda",

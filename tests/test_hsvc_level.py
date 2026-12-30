@@ -67,12 +67,12 @@ def test_worker_preserves_explicit_choices():
     defaults = map_params({}, "in.wav", "out.wav")
     assert defaults["hsvc_auto_gain"] is True
     assert defaults["hsvc_clarity"] is True
-    assert defaults["f0_method"] == "hspe"
+    assert defaults["f0_method"] == "rmvpe"
     manual = map_params(
-        {"f0Method": "rmvpe", "hsvcAutoGain": "false", "hsvcClarity": "false"},
+        {"f0Method": "hspe", "hsvcAutoGain": "false", "hsvcClarity": "false"},
         "in.wav",
         "out.wav",
     )
     assert manual["hsvc_auto_gain"] is False
     assert manual["hsvc_clarity"] is False
-    assert manual["f0_method"] == "rmvpe"
+    assert manual["f0_method"] == "hspe"

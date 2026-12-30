@@ -55,7 +55,7 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description="Applio F0 Curve Extractor")
     parser.add_argument("--input-path", required=True, help="Input audio file")
-    parser.add_argument("--method", default="hspe", help="Pitch extraction method")
+    parser.add_argument("--method", default="rmvpe", help="Pitch extraction method")
     parser.add_argument("--output-image", default=None, help="Output plot image path")
     parser.add_argument(
         "--output-txt", default=None, help="Output curve text file path"

@@ -18,7 +18,7 @@ class AudioCallbacks:
         extra_convert_size: float = 0.5,
         model_path: str = None,
         index_path: str = None,
-        f0_method: str = "hspe-fast",
+        f0_method: str = "swift",
         embedder_model: str = None,
         embedder_model_custom: str = None,
         silent_threshold: int = -90,

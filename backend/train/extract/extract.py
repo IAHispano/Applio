@@ -44,7 +44,7 @@ SAMPLE_RATE_16K = 16000
 
 
 class FeatureInput:
-    def __init__(self, f0_method="hspe", device="cpu"):
+    def __init__(self, f0_method="rmvpe", device="cpu"):
         self.hop_size = 160  # default
         self.sample_rate = 16000  # default
         self.f0_bin = 256

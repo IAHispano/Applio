@@ -832,10 +832,8 @@ def inference_tab():
                                 "rmvpe",
                                 "fcpe",
                                 "swift",
-                                "hspe",
-                                "hspe-fast",
                             ],
-                            value="hspe",
+                            value="rmvpe",
                             interactive=True,
                         )
                         embedder_model = gr.Dropdown(
@@ -1273,10 +1271,8 @@ def inference_tab():
                                 "rmvpe",
                                 "fcpe",
                                 "swift",
-                                "hspe",
-                                "hspe-fast",
                             ],
-                            value="hspe",
+                            value="rmvpe",
                             interactive=True,
                         )
                         embedder_model_batch = gr.Dropdown(
