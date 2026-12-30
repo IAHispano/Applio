@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-24.04, macos-latest]
+        os: [windows-latest, ubuntu-24.04, macos-15]
     env:
       OMP_NUM_THREADS: '2'
       PYTHONUTF8: '1'

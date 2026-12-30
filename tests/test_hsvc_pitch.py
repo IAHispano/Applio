@@ -189,7 +189,7 @@ def test_auto_checks_the_unshifted_audio_and_keeps_the_guide_cached(
     monkeypatch.setattr(swiftf0, "SwiftF0Predictor", Guide)
     pipe = pipeline()
     for shift, expected in ((12, 500), (-12, 125)):
-        _, f0 = pipe.get_f0(tone(250), 60, pitch=shift)
+        _, f0 = pipe.get_f0(tone(250), 60, f0_method="auto", pitch=shift)
         assert f0[30] == expected
         assert pipe._last_vuv_conf[30] == pytest.approx(0.9)
     assert len(calls) == 1
@@ -215,7 +215,7 @@ def test_missing_local_guide_falls_back_to_rmvpe_once(tmp_path, monkeypatch, cap
     monkeypatch.setenv("HSVC_CACHE_DIR", str(tmp_path))
     pipe = pipeline()
     for _ in range(2):
-        _, f0 = pipe.get_f0(tone(250), 60)
+        _, f0 = pipe.get_f0(tone(250), 60, f0_method="auto")
         assert not f0.any()
     assert caplog.text.count("Using RMVPE alone") == 1
 
@@ -229,7 +229,7 @@ def test_guide_runtime_failure_preserves_rmvpe():
     pipe.f0_models["hsvc_swift"] = BrokenGuide()
     pipe.f0_models["rmvpe"].get_f0 = lambda *_args, **_kwargs: track(220)
     pipe.f0_models["rmvpe"].last_vuv_conf = track(0.73)
-    _, f0 = pipe.get_f0(tone(220), 60)
+    _, f0 = pipe.get_f0(tone(220), 60, f0_method="auto")
     np.testing.assert_array_equal(f0, 220)
     np.testing.assert_allclose(pipe._last_vuv_conf, 0.73)
 

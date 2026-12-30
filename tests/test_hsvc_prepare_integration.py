@@ -51,7 +51,7 @@ class TestApplioHSVCPrepareIntegration(unittest.TestCase):
     def test_hsvc_prepare_and_train_launch_engine_cli(self):
         import core
 
-        def run_help(command):
+        def run_help(command, **kwargs):
             result = subprocess.run([*command, "--help"], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, msg=result.stderr)
             return result

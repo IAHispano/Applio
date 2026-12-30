@@ -724,7 +724,8 @@ def test_hsvc_embedded_index_offline_realtime_and_model_info():
     from hsvc import EmbeddedFeatureIndex
 
     rng = np.random.default_rng(11)
-    target_proto = np.ones((64, 768), dtype=np.float32) * 3.0 + rng.standard_normal((64, 768)).astype(np.float32) * 0.05
+    base_dir = np.concatenate([np.ones(384, dtype=np.float32), np.full(384, 3.0, dtype=np.float32)])
+    target_proto = base_dir[None, :] + rng.standard_normal((64, 768)).astype(np.float32) * 0.05
     emb_idx = EmbeddedFeatureIndex.from_features(target_proto, max_vectors=16, quant="int8", iters=6, device="cpu")
 
     cfg = HSVCConfig(
@@ -782,7 +783,10 @@ def test_hsvc_embedded_index_offline_realtime_and_model_info():
 
         vc.net_g.forward = spy_fwd
         pipe = Pipeline(48000, vc_cfg, is_hsvc=True)
-        dummy_hubert = lambda x: {"last_hidden_state": torch.zeros((1, max(1, x.shape[1] // 320), 768))}
+        # Use non-zero query aligned in cosine direction with target_proto (cos ~0.95 > cos_lo=0.72)
+        # so cosine + norm-preserving adaptive retrieval actively shifts content toward target_proto.
+        query_vec = torch.cat([torch.ones(384), torch.full((384,), 1.5)]).view(1, 1, 768)
+        dummy_hubert = lambda x: {"last_hidden_state": query_vec.expand(1, max(1, x.shape[1] // 320), 768).clone()}
         audio_16k = (np.sin(2 * np.pi * 220 * np.arange(16000) / 16000.0) * 0.2).astype(np.float32)
         pitch = torch.full((1, 100), 100, dtype=torch.long)
         pitchf = torch.full((1, 100), 220.0, dtype=torch.float32)
@@ -796,8 +800,12 @@ def test_hsvc_embedded_index_offline_realtime_and_model_info():
             None, None, 0.75, "v2", 0.5, embedded_index=vc.embedded_index,
         )
         assert len(seen_feats) == 2
-        assert float(seen_feats[0].abs().mean()) < 1e-6
-        assert float(seen_feats[1].mean()) > 1.5
+        proto_dir = torch.from_numpy(base_dir).float()
+        proto_dir = proto_dir / proto_dir.norm()
+        cos0 = torch.nn.functional.cosine_similarity(seen_feats[0].mean(dim=(0, 1)), proto_dir, dim=0).item()
+        cos1 = torch.nn.functional.cosine_similarity(seen_feats[1].mean(dim=(0, 1)), proto_dir, dim=0).item()
+        assert cos1 > cos0 + 0.02, f"Expected adaptive embedded retrieval to move toward target proto ({cos0:.4f} -> {cos1:.4f})"
+        assert float((seen_feats[1] - seen_feats[0]).abs().mean()) > 0.1
 
         # 4. RealtimeVoiceConverter extracts embedded index on load
         rt_vc = RealtimeVoiceConverter(ckpt, device="cpu")
