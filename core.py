@@ -583,7 +583,7 @@ def run_hsvc_prepare_script(
         current_script_directory,
         "models",
         "predictors",
-        "hspe_fast_v1.1.0.onnx" if f0_arg == "hspe_fast" else "hspe_offline_v1.1.0.onnx",
+        "hspe_fast_v2.0.0.onnx" if f0_arg == "hspe_fast" else "hspe_offline_v2.0.0.onnx",
     )
 
     sr_arg = (

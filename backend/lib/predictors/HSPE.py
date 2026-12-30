@@ -12,19 +12,19 @@ OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
 OFFLINE_WINDOW_FRAMES = 3000
 FAST_LEFT_FRAMES = 112
 FAST_RIGHT_FRAMES = 4
-SILENCE_PEAK = 1e-3
+SILENCE_PEAK = 1e-5
 
 _WEIGHTS = {
-    "hspe_offline_v1.1.0.onnx": ("hspe_offline.onnx", "82f69f75b8fdaf7ed298efa20b332691d192c2006d76855d542a14fc379bf644"),
-    "hspe_fast_v1.1.0.onnx": ("hspe_fast.onnx", "67a4a3c0bcac9dda551c8f80f4e24a98ae11b467c85e05a5740866104a317aae"),
+    "hspe_offline_v2.0.0.onnx": ("hspe_offline.onnx", "c410a98ca3c3033c20bd26c0123ffdba8fd5822110b30a48f257aad4f4de357a"),
+    "hspe_fast_v2.0.0.onnx": ("hspe_fast.onnx", "690cbbdd7637d8b26ae25842798fde17656f6ab28206709370decc91c3161632"),
 }
 
 _VARIANT_FILES = {
-    "offline": "hspe_offline_v1.1.0.onnx",
-    "hspe": "hspe_offline_v1.1.0.onnx",
-    "fast": "hspe_fast_v1.1.0.onnx",
-    "hspe-fast": "hspe_fast_v1.1.0.onnx",
-    "hspe_fast": "hspe_fast_v1.1.0.onnx",
+    "offline": "hspe_offline_v2.0.0.onnx",
+    "hspe": "hspe_offline_v2.0.0.onnx",
+    "fast": "hspe_fast_v2.0.0.onnx",
+    "hspe-fast": "hspe_fast_v2.0.0.onnx",
+    "hspe_fast": "hspe_fast_v2.0.0.onnx",
 }
 
 
@@ -59,8 +59,8 @@ def _to_mono(audio) -> np.ndarray:
 class HSPEPredictor:
     """
     HSPE / HSPE-Fast native 100 Hz ONNX pitch and calibrated confidence predictor.
-    Supports offline (`hspe_offline_v1.1.0.onnx`, 4.49 MB) and causal low-latency
-    (`hspe_fast_v1.1.0.onnx`, 0.97 MB, 40 ms lookahead) variants.
+    Supports offline (`hspe_offline_v2.0.0.onnx`, 6.58 MB) and causal low-latency
+    (`hspe_fast_v2.0.0.onnx`, 0.96 MB, 40 ms lookahead) variants.
     """
 
     def __init__(
@@ -72,7 +72,7 @@ class HSPEPredictor:
         spin: bool = False,
     ):
         filename = _VARIANT_FILES.get(
-            str(variant or "offline").strip().lower(), "hspe_offline_v1.1.0.onnx"
+            str(variant or "offline").strip().lower(), "hspe_offline_v2.0.0.onnx"
         )
         if model_path is None or not os.path.exists(model_path):
             candidates = [
@@ -88,7 +88,7 @@ class HSPEPredictor:
             target_path = os.path.join("models", "predictors", filename)
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
             remote_name, digest = _WEIGHTS[filename]
-            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/v1.1.0/{remote_name}"
+            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/v2.0.0/{remote_name}"
             try:
                 from backend.lib.tools.http_download import download_http
 
@@ -123,6 +123,7 @@ class HSPEPredictor:
         )
         meta = self.session.get_modelmeta().custom_metadata_map or {}
         self.causal = meta.get("causal", "").strip().lower() in ("1", "true")
+        self._fast_left_frames = int(meta.get("stream_left_frames", FAST_LEFT_FRAMES))
 
         self._stateful = self.causal and any(
             x.name == "history" for x in self.session.get_overridable_initializers()
@@ -196,7 +197,7 @@ class HSPEPredictor:
             fmin, fmax = FMIN, FMAX
 
         n = max(1, len(signal) // HOP)
-        left_pad = FAST_LEFT_FRAMES if self.causal else OFFLINE_LEFT_FRAMES
+        left_pad = self._fast_left_frames if self.causal else OFFLINE_LEFT_FRAMES
         right_pad = FAST_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
         parts = []
         history = None
