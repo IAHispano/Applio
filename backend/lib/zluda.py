@@ -200,41 +200,55 @@ if torch.cuda.is_available() and torch.cuda.get_device_name().endswith("[ZLUDA]"
 # the ROCm build rather than of the vendor, so it is measured once here at startup and the native
 # kernel keeps ties. Patching F.conv1d rather than the models means every dilated conv is covered,
 # including ones outside the ResBlocks.
+def _conv1d_phases(input, weight, bias, pad, dilation, groups, conv1d_fn=None):
+    """Exact phase-decomposed replacement for stride-1 dilated conv1d on slow AMD MIOpen kernels."""
+    base_conv1d = torch.nn.functional.conv1d if conv1d_fn is None else conv1d_fn
+    length = input.shape[-1] + 2 * pad - dilation * (weight.shape[-1] - 1)
+    if length <= 0:
+        return base_conv1d(input, weight, bias, 1, pad, dilation, groups)
+    if pad:
+        input = torch.nn.functional.pad(input, (pad, pad))
+    # phases must divide evenly; the remainder is padded off the end, so it only ever lands
+    # beyond `length` and is dropped by the final slice
+    rem = (-input.shape[-1]) % dilation
+    if rem:
+        input = torch.nn.functional.pad(input, (0, rem))
+    n, c, total = input.shape
+    phases = (
+        input.reshape(n, c, total // dilation, dilation)
+        .permute(0, 3, 1, 2)
+        .reshape(n * dilation, c, total // dilation)
+    )
+    out = base_conv1d(phases, weight, bias, 1, 0, 1, groups)
+    chan, per = weight.shape[0], out.shape[-1]
+    out = (
+        out.reshape(n, dilation, chan, per)
+        .permute(0, 2, 3, 1)
+        .reshape(n, chan, per * dilation)
+    )
+    return out[..., :length]
+
+
 if is_amd_device():
     import time
 
     _conv1d = torch.nn.functional.conv1d
 
-    def _conv1d_phases(input, weight, bias, pad, dilation, groups):
-        length = input.shape[-1]
-        input = torch.nn.functional.pad(input, (pad, pad))
-        # phases must divide evenly; the remainder is padded off the end, so it only ever lands
-        # beyond `length` and is dropped by the final slice
-        rem = (-input.shape[-1]) % dilation
-        if rem:
-            input = torch.nn.functional.pad(input, (0, rem))
-        n, c, total = input.shape
-        phases = (
-            input.view(n, c, total // dilation, dilation)
-            .permute(0, 3, 1, 2)
-            .reshape(n * dilation, c, total // dilation)
-        )
-        out = _conv1d(phases, weight, bias, 1, 0, 1, groups)
-        chan, per = weight.shape[0], out.shape[-1]
-        out = (
-            out.view(n, dilation, chan, per)
-            .permute(0, 2, 3, 1)
-            .reshape(n, chan, per * dilation)
-        )
-        return out[..., :length]
-
     def z_conv1d(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1):
         first = lambda v: v[0] if isinstance(v, (tuple, list)) else v
         d, s, p = first(dilation), first(stride), first(padding)
-        # only the plain dilated case is rewritten; everything else falls through untouched
-        if d == 1 or s != 1 or not isinstance(p, int) or not input.is_cuda:
+        # only the plain dilated 3D case is rewritten; everything else falls through untouched
+        if (
+            d <= 1
+            or s != 1
+            or not isinstance(p, int)
+            or p < 0
+            or input.ndim != 3
+            or weight.shape[-1] <= 1
+            or not input.is_cuda
+        ):
             return _conv1d(input, weight, bias, stride, padding, dilation, groups)
-        return _conv1d_phases(input, weight, bias, p, d, groups)
+        return _conv1d_phases(input, weight, bias, p, d, groups, conv1d_fn=_conv1d)
 
     def _dilated_conv_is_slow():
         conv = torch.nn.Conv1d(192, 192, 3, dilation=3, padding=3).cuda().eval()
@@ -252,7 +266,11 @@ if is_amd_device():
 
         with torch.no_grad():
             native = timed(lambda: _conv1d(x, conv.weight, conv.bias, 1, 3, 3, 1))
-            phases = timed(lambda: _conv1d_phases(x, conv.weight, conv.bias, 3, 3, 1))
+            phases = timed(
+                lambda: _conv1d_phases(
+                    x, conv.weight, conv.bias, 3, 3, 1, conv1d_fn=_conv1d
+                )
+            )
         # a clear margin, so timing noise cannot pick the rewrite on a card whose kernel is fine
         return phases * 1.5 < native
 
