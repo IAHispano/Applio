@@ -28,8 +28,14 @@ def model_blender(name, path1, path2, ratio):
         if is_hsvc1 != is_hsvc2:
             return "Fail to merge the models. Cannot blend RVC and HSVC models.", None
 
-        sr1 = str(ckpt1["sr"]).lower().replace("k", "000")
-        sr2 = str(ckpt2["sr"]).lower().replace("k", "000")
+        def _resolve_sr(ckpt):
+            raw = ckpt.get("sr")
+            if raw is None and isinstance(ckpt.get("config"), dict):
+                raw = ckpt["config"].get("sample_rate")
+            return str(raw).lower().replace("k", "000")
+
+        sr1 = _resolve_sr(ckpt1)
+        sr2 = _resolve_sr(ckpt2)
 
         if sr1 != sr2:
             print(
@@ -38,9 +44,9 @@ def model_blender(name, path1, path2, ratio):
             return "The sample rates of the two models are not the same.", None
 
         cfg = ckpt1["config"]
-        cfg_f0 = ckpt1["f0"]
-        cfg_version = ckpt1["version"]
-        cfg_sr = ckpt1["sr"] if is_hsvc1 else sr1
+        cfg_f0 = ckpt1.get("f0", 1)
+        cfg_version = ckpt1.get("version", "v2")
+        cfg_sr = ckpt1.get("sr", sr1) if is_hsvc1 else sr1
         vocoder = "HSVC" if is_hsvc1 else ckpt1.get("vocoder", "HiFi-GAN")
         speaker_map = ckpt1.get("speaker_map", {}) if is_hsvc1 else None
         embedder_model = ckpt1.get("embedder_model", "contentvec") if is_hsvc1 else None

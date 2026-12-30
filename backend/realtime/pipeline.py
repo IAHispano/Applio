@@ -840,26 +840,28 @@ class Realtime_Pipeline:
                     except Exception:
                         pass
                 if supports_bb:
-                    from hsvc.audio import compute_broadband_noise_prob
+                    import hsvc.audio as hsvc_audio
 
-                    bb_wav, bb_sr = (
-                        (audio_48k, 48000)
-                        if audio_48k is not None
-                        else (audio, self.sample_rate)
-                    )
-                    bb_prob = compute_broadband_noise_prob(
-                        bb_wav.detach().cpu().float().numpy(),
-                        bb_sr,
-                        p_len,
-                        vuv_conf[0, :p_len].detach().cpu().float().numpy(),
-                        energy_db[0, :p_len].detach().cpu().float().numpy(),
-                        causal=True,
-                    )
-                    hsvc_extra["broadband_noise_prob"] = (
-                        torch.from_numpy(bb_prob)
-                        .unsqueeze(0)
-                        .to(device=self.device, dtype=net_dtype)
-                    )
+                    compute_bb = getattr(hsvc_audio, "compute_broadband_noise_prob", None)
+                    if callable(compute_bb):
+                        bb_wav, bb_sr = (
+                            (audio_48k, 48000)
+                            if audio_48k is not None
+                            else (audio, self.sample_rate)
+                        )
+                        bb_prob = compute_bb(
+                            bb_wav.detach().cpu().float().numpy(),
+                            bb_sr,
+                            p_len,
+                            vuv_conf[0, :p_len].detach().cpu().float().numpy(),
+                            energy_db[0, :p_len].detach().cpu().float().numpy(),
+                            causal=True,
+                        )
+                        hsvc_extra["broadband_noise_prob"] = (
+                            torch.from_numpy(bb_prob)
+                            .unsqueeze(0)
+                            .to(device=self.device, dtype=net_dtype)
+                        )
                 y_full = self.vc.net_g(
                     feats.to(net_dtype),
                     f0_in.to(net_dtype),

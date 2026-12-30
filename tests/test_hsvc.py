@@ -813,5 +813,94 @@ def test_hsvc_embedded_index_offline_realtime_and_model_info():
         assert rt_vc.embedded_index.ntotal == 16
 
 
+def test_require_hsvc_warns_on_outdated_version(monkeypatch, capsys):
+    from types import SimpleNamespace
+    import backend.architectures.hsvc as hsvc_boundary
+
+    fake_mod = SimpleNamespace(__version__="5.1.0")
+    monkeypatch.setattr(hsvc_boundary, "import_module", lambda name: fake_mod)
+    monkeypatch.setattr(hsvc_boundary, "_warned_outdated_hsvc", False)
+    assert hsvc_boundary.require_hsvc() is fake_mod
+    out = capsys.readouterr().out
+    assert "5.1.0" in out and "pip install -U" in out
+    # Only warns once per process
+    assert hsvc_boundary.require_hsvc() is fake_mod
+    assert capsys.readouterr().out == ""
+
+
+def test_hsvc_pipeline_handles_missing_broadband_noise_prob(monkeypatch):
+    """Older hsvc (<5.2.0) without compute_broadband_noise_prob must not crash inference."""
+    from types import SimpleNamespace
+    import hsvc.audio as hsvc_audio
+    from hsvc.vc.model import HSVCConfig, HSVCGenerator
+    from backend.infer.pipeline import Pipeline
+
+    monkeypatch.delattr(hsvc_audio, "compute_broadband_noise_prob", raising=False)
+    vc_cfg = SimpleNamespace(
+        device="cpu",
+        is_half=False,
+        x_pad=1,
+        x_query=2,
+        x_center=4,
+        x_max=8,
+    )
+    net_g = HSVCGenerator(HSVCConfig(sample_rate=48000)).eval()
+    pipe = Pipeline(48000, vc_cfg, is_hsvc=True)
+    pipe.get_f0 = lambda x, p_len, *_a, **_kw: (
+        np.ones(p_len, dtype=np.int64),
+        np.full(p_len, 220.0, dtype=np.float32),
+    )
+    dummy_hubert = lambda x: {
+        "last_hidden_state": torch.zeros((1, max(1, x.shape[1] // 320), 768))
+    }
+    audio_16k = (np.sin(2 * np.pi * 220 * np.arange(8000) / 16000.0) * 0.2).astype(np.float32)
+    out = pipe.pipeline(
+        model=dummy_hubert,
+        net_g=net_g,
+        sid=0,
+        audio=audio_16k,
+        pitch=0,
+        f0_method="rmvpe",
+        file_index="",
+        index_rate=0.0,
+        pitch_guidance=True,
+        volume_envelope=1.0,
+        version="v2",
+        protect=0.5,
+        f0_autotune=False,
+        f0_autotune_strength=1.0,
+        proposed_pitch=False,
+        proposed_pitch_threshold=155.0,
+    )
+    assert out.size > 0
+
+
+def test_model_blender_hsvc_without_version_key(tmp_path, monkeypatch):
+    from hsvc.vc.model import HSVCConfig, HSVCGenerator
+    import backend.train.process.model_blender as mb
+
+    monkeypatch.setattr(mb, "get_logs_dir", lambda: str(tmp_path))
+    cfg = HSVCConfig(sample_rate=48000)
+    gen = HSVCGenerator(cfg).eval()
+    ckpt = {
+        "architecture": "hsvc",
+        "config": cfg.to_dict(),
+        "weight": gen.state_dict(),
+        "speaker_map": {"0": 0},
+        "embedder_model": "spin-v2",
+    }
+    p1 = tmp_path / "a.pth"
+    p2 = tmp_path / "b.pth"
+    torch.save(ckpt, p1)
+    torch.save(ckpt, p2)
+    msg, out = mb.model_blender("blended_hsvc", str(p1), str(p2), 0.5)
+    assert out is not None and os.path.isfile(out), msg
+    merged = torch.load(out, map_location="cpu", weights_only=True)
+    assert merged["architecture"] == "hsvc"
+    assert merged["vocoder"] == "HSVC"
+
+
+
+
 
 

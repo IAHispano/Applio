@@ -583,6 +583,10 @@ def run_hsvc_prepare_script(
         from hsvc.vc.prepare import F0_METHODS as _prepare_f0_methods
 
         if _prepare_f0_methods and f0_arg not in _prepare_f0_methods:
+            print(
+                f"[HSVC] Installed hsvc does not support f0_method='{f0_arg}'; falling back to 'rmvpe'. "
+                'Upgrade with: pip install -U "hsvc[train,faiss,tts]>=5.2.4,<6.0.0"'
+            )
             f0_arg = "rmvpe"
     except Exception:
         pass

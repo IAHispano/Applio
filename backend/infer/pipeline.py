@@ -540,24 +540,26 @@ class Pipeline:
                             hsvc_state["broadband_noise_prob"][:, :p_len].to(self.device)
                         )
                 elif _supports_broadband_noise_prob(net_g):
-                    from hsvc.audio import compute_broadband_noise_prob
+                    import hsvc.audio as hsvc_audio
 
-                    bb_wav, bb_sr = (
-                        (audio_fullband, net_g.config.sample_rate)
-                        if audio_fullband is not None
-                        else (audio0, self.sample_rate)
-                    )
-                    bb_prob = compute_broadband_noise_prob(
-                        bb_wav,
-                        bb_sr,
-                        p_len,
-                        vuv_conf[0, :p_len].detach().cpu().numpy(),
-                        energy_db[0, :p_len].detach().cpu().numpy(),
-                        causal=True,
-                    )
-                    extra_kwargs["broadband_noise_prob"] = (
-                        torch.from_numpy(bb_prob).unsqueeze(0).to(self.device)
-                    )
+                    compute_bb = getattr(hsvc_audio, "compute_broadband_noise_prob", None)
+                    if callable(compute_bb):
+                        bb_wav, bb_sr = (
+                            (audio_fullband, net_g.config.sample_rate)
+                            if audio_fullband is not None
+                            else (audio0, self.sample_rate)
+                        )
+                        bb_prob = compute_bb(
+                            bb_wav,
+                            bb_sr,
+                            p_len,
+                            vuv_conf[0, :p_len].detach().cpu().numpy(),
+                            energy_db[0, :p_len].detach().cpu().numpy(),
+                            causal=True,
+                        )
+                        extra_kwargs["broadband_noise_prob"] = (
+                            torch.from_numpy(bb_prob).unsqueeze(0).to(self.device)
+                        )
 
                 audio1 = (
                     net_g(
@@ -768,13 +770,13 @@ class Pipeline:
         hsvc_noise_start = 0
         hsvc_prev_start = 0
         hsvc_prev_f0_sr = None
+        upsample_source_f0 = None
         if is_hsvc:
+            import hsvc.audio as hsvc_audio
             from hsvc.audio import (
                 clean_hsvc_controls,
-                compute_broadband_noise_prob,
                 compute_energy_100hz_torch,
             )
-            from hsvc.source import clean_source_f0, upsample_source_f0
 
             ctrl_wav, ctrl_sr = (
                 (fullband_pad, net_g.config.sample_rate)
@@ -805,16 +807,20 @@ class Pipeline:
                 vuv_c_full = support_voiced_onsets(f0_c_full, vuv_c_full, e_c_full)
             hsvc_full_controls = (f0_c_full, vuv_c_full, e_c_full, hf_c_full, vf_full)
             if _supports_broadband_noise_prob(net_g):
-                bb_full = compute_broadband_noise_prob(
-                    ctrl_wav,
-                    ctrl_sr,
-                    p_len,
-                    vuv_c_full[0, :p_len].detach().cpu().numpy(),
-                    e_c_full[0, :p_len].detach().cpu().numpy(),
-                    causal=True,
-                )
-                hsvc_bb_prob_full = torch.from_numpy(bb_full).unsqueeze(0).to(self.device)
+                compute_bb = getattr(hsvc_audio, "compute_broadband_noise_prob", None)
+                if callable(compute_bb):
+                    bb_full = compute_bb(
+                        ctrl_wav,
+                        ctrl_sr,
+                        p_len,
+                        vuv_c_full[0, :p_len].detach().cpu().numpy(),
+                        e_c_full[0, :p_len].detach().cpu().numpy(),
+                        causal=True,
+                    )
+                    hsvc_bb_prob_full = torch.from_numpy(bb_full).unsqueeze(0).to(self.device)
             if len(opt_ts) > 0:
+                from hsvc.source import clean_source_f0, upsample_source_f0
+
                 hsvc_clean_f0_full = clean_source_f0(f0_c_full)
                 hsvc_phase_turns = f0_c_full.new_zeros((1, 1), dtype=torch.float64)
                 hsvc_noise_buf = f0_c_full.new_empty((1, 0), dtype=torch.float32)
