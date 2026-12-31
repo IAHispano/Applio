@@ -585,7 +585,7 @@ def run_hsvc_prepare_script(
         if _prepare_f0_methods and f0_arg not in _prepare_f0_methods:
             print(
                 f"[HSVC] Installed hsvc does not support f0_method='{f0_arg}'; falling back to 'rmvpe'. "
-                'Upgrade with: pip install -U "hsvc[train,faiss,tts]>=5.2.5,<6.0.0"'
+                'Upgrade with: pip install -U "hsvc[train,faiss,tts]>=5.2.6,<6.0.0"'
             )
             f0_arg = "rmvpe"
     except Exception:
@@ -594,7 +594,7 @@ def run_hsvc_prepare_script(
         current_script_directory,
         "models",
         "predictors",
-        "hspe_fast_v2.0.0.onnx" if f0_arg == "hspe_fast" else "hspe_offline_v2.0.0.onnx",
+        "hspe_fast_v2.1.0.onnx" if f0_arg == "hspe_fast" else "hspe_offline_v2.1.0.onnx",
     )
 
     sr_arg = (

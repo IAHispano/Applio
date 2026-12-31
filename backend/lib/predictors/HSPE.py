@@ -11,22 +11,24 @@ FMAX = 2134.0
 OFFLINE_LEFT_FRAMES = OFFLINE_RIGHT_FRAMES = 60
 OFFLINE_WINDOW_FRAMES = 250
 FAST_WINDOW_FRAMES = 200
+BOUNDED_WINDOW_FRAMES = 3000
+LOCAL_OFFLINE_PAD_FRAMES = 400
 WINDOW_FADE_FRAMES = 25
 FAST_LEFT_FRAMES = 112
 FAST_RIGHT_FRAMES = 4
 SILENCE_PEAK = 1e-5
 
 _WEIGHTS = {
-    "hspe_offline_v2.0.0.onnx": ("hspe_offline.onnx", "c410a98ca3c3033c20bd26c0123ffdba8fd5822110b30a48f257aad4f4de357a"),
-    "hspe_fast_v2.0.0.onnx": ("hspe_fast.onnx", "690cbbdd7637d8b26ae25842798fde17656f6ab28206709370decc91c3161632"),
+    "hspe_offline_v2.1.0.onnx": ("hspe_offline.onnx", "73831bdde2f94ab31297d86fa36d8a76e4b8deb08d14509f46900338cf7695fd"),
+    "hspe_fast_v2.1.0.onnx": ("hspe_fast.onnx", "967fff6785c4ce033770a16f81c61c317ea896b8a8f8688ef19ae40e4dbb0b7f"),
 }
 
 _VARIANT_FILES = {
-    "offline": "hspe_offline_v2.0.0.onnx",
-    "hspe": "hspe_offline_v2.0.0.onnx",
-    "fast": "hspe_fast_v2.0.0.onnx",
-    "hspe-fast": "hspe_fast_v2.0.0.onnx",
-    "hspe_fast": "hspe_fast_v2.0.0.onnx",
+    "offline": "hspe_offline_v2.1.0.onnx",
+    "hspe": "hspe_offline_v2.1.0.onnx",
+    "fast": "hspe_fast_v2.1.0.onnx",
+    "hspe-fast": "hspe_fast_v2.1.0.onnx",
+    "hspe_fast": "hspe_fast_v2.1.0.onnx",
 }
 
 
@@ -61,8 +63,8 @@ def _to_mono(audio) -> np.ndarray:
 class HSPEPredictor:
     """
     HSPE / HSPE-Fast native 100 Hz ONNX pitch and calibrated confidence predictor.
-    Supports offline (`hspe_offline_v2.0.0.onnx`, 6.58 MB) and causal low-latency
-    (`hspe_fast_v2.0.0.onnx`, 0.96 MB, 40 ms lookahead) variants.
+    Supports offline (`hspe_offline_v2.1.0.onnx`, 6.58 MB) and causal low-latency
+    (`hspe_fast_v2.1.0.onnx`, 0.96 MB, 40 ms lookahead) variants.
     """
 
     def __init__(
@@ -74,7 +76,7 @@ class HSPEPredictor:
         spin: bool = False,
     ):
         filename = _VARIANT_FILES.get(
-            str(variant or "offline").strip().lower(), "hspe_offline_v2.0.0.onnx"
+            str(variant or "offline").strip().lower(), "hspe_offline_v2.1.0.onnx"
         )
         if model_path is None or not os.path.exists(model_path):
             candidates = [
@@ -90,7 +92,7 @@ class HSPEPredictor:
             target_path = os.path.join("models", "predictors", filename)
             os.makedirs(os.path.dirname(target_path), exist_ok=True)
             remote_name, digest = _WEIGHTS[filename]
-            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/v2.0.0/{remote_name}"
+            url = f"https://huggingface.co/IAHispano/HSPE/resolve/main/v2.1.0/{remote_name}"
             try:
                 from backend.lib.tools.http_download import download_http
 
@@ -124,17 +126,21 @@ class HSPEPredictor:
             providers=providers,
         )
         meta = self.session.get_modelmeta().custom_metadata_map or {}
+        self._windowed_offline = meta.get("windowed_offline", "").lower() == "true"
         self.causal = meta.get("causal", "").strip().lower() in ("1", "true")
         self._fast_left_frames = int(meta.get("stream_left_frames", FAST_LEFT_FRAMES))
 
         has_state_io = self.causal and any(
             x.name == "history" for x in self.session.get_overridable_initializers()
         )
-        # V2.0 Fast exports (stream_left_frames == 151) use bounded rolling audio
-        # context rather than unbounded GRU history carry to prevent long-stream drift.
-        self._stateful = has_state_io and self._fast_left_frames < 120
+        self._bounded = meta.get("bounded_horizon", "").lower() == "true"
+        self._local_rms = meta.get("local_offline_rms", "").lower() == "true"
+        self._stateful = has_state_io and self._bounded
 
     def _run(self, audio, fmin, fmax, history, save_state):
+        frames = max(1, len(audio) // HOP)
+        if len(audio) < 2 * HOP:
+            audio = np.pad(audio, (0, 2 * HOP - len(audio)))
         inputs = {
             "audio": audio[None, :].astype(np.float32, copy=False),
             "fmin": np.asarray(fmin, dtype=np.float32),
@@ -146,8 +152,8 @@ class HSPEPredictor:
         if self._stateful and save_state:
             names.append("states")
         pitch, confidence, *states = self.session.run(names, inputs)
-        pitch = np.asarray(pitch[0], dtype=np.float64)
-        confidence = np.asarray(confidence[0], dtype=np.float64)
+        pitch = np.asarray(pitch[0, :frames], dtype=np.float64)
+        confidence = np.asarray(confidence[0, :frames], dtype=np.float64)
         n = len(confidence)
         if n > 0:
             if len(audio) >= n * HOP:
@@ -203,11 +209,34 @@ class HSPEPredictor:
 
         n = max(1, len(signal) // HOP)
         win_frames = FAST_WINDOW_FRAMES if self.causal else OFFLINE_WINDOW_FRAMES
-        if n <= win_frames:
+        if self._bounded:
+            win_frames = BOUNDED_WINDOW_FRAMES
+        if self._windowed_offline or n <= win_frames:
             pitch, confidence, _ = self._run(signal, fmin, fmax, None, False)
+        elif self._stateful:
+            pitch = np.empty(n, dtype=np.float64)
+            confidence = np.empty(n, dtype=np.float64)
+            history = None
+            for start in range(0, n, win_frames):
+                end = min(start + win_frames, n)
+                left = max(0, start - self._fast_left_frames)
+                right = (end + FAST_RIGHT_FRAMES) * HOP if end < n else len(signal)
+                pw, cw, states = self._run(
+                    signal[left * HOP : right], fmin, fmax, history, end < n
+                )
+                pitch[start:end] = pw[start - left : end - left]
+                confidence[start:end] = cw[start - left : end - left]
+                if states is not None:
+                    # Do not commit the four lookahead frames.
+                    keep = max(0, end - self._fast_left_frames)
+                    history = states[:, keep - left : end - left].copy()
         else:
-            left_pad = self._fast_left_frames if self.causal else OFFLINE_LEFT_FRAMES
-            right_pad = FAST_RIGHT_FRAMES if self.causal else OFFLINE_RIGHT_FRAMES
+            if self.causal:
+                left_pad, right_pad = self._fast_left_frames, FAST_RIGHT_FRAMES
+            elif self._local_rms:
+                left_pad = right_pad = LOCAL_OFFLINE_PAD_FRAMES
+            else:
+                left_pad, right_pad = OFFLINE_LEFT_FRAMES, OFFLINE_RIGHT_FRAMES
             fade = min(WINDOW_FADE_FRAMES, win_frames // 2)
             step = win_frames - fade
             pitch = np.zeros(n, dtype=np.float64)
