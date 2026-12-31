@@ -20,7 +20,7 @@ SILENCE_PEAK = 1e-5
 
 _WEIGHTS = {
     "hspe_offline_v2.1.0.onnx": ("hspe_offline.onnx", "73831bdde2f94ab31297d86fa36d8a76e4b8deb08d14509f46900338cf7695fd"),
-    "hspe_fast_v2.1.0.onnx": ("hspe_fast.onnx", "967fff6785c4ce033770a16f81c61c317ea896b8a8f8688ef19ae40e4dbb0b7f"),
+    "hspe_fast_v2.1.0.onnx": ("hspe_fast.onnx", "fcb28b09dc165072ca3610918f9cdc93bca7c72a6460aec3a5b652acd21fec35"),
 }
 
 _VARIANT_FILES = {
