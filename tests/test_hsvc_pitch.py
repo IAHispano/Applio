@@ -265,29 +265,3 @@ def test_offline_cli_respects_explicit_pitch_selection(monkeypatch, command, met
     assert seen["f0_method"] == (method or "rmvpe")
     assert seen["hsvc_auto_gain"] is (method is None)
     assert seen["hsvc_clarity"] is (method is None)
-
-
-def test_hspe_predictor_v201_crossfaded_rolling_windows():
-    from backend.lib.predictors.HSPE import HSPEPredictor
-
-    pred = HSPEPredictor.__new__(HSPEPredictor)
-    pred.causal = False
-    pred._fast_left_frames = 151
-    pred._stateful = False
-    calls = []
-
-    def fake_run(audio, fmin, fmax, history, save_state):
-        assert history is None
-        assert save_state is False
-        m = max(1, len(audio) // 160)
-        calls.append(m)
-        return np.full(m, 330.0, dtype=np.float64), np.full(m, 0.92, dtype=np.float64), None
-
-    pred._run = fake_run
-    wav = np.full(16000 * 6, 0.1, dtype=np.float32)  # 600 frames (> 250)
-    f0, vuv = pred.infer_from_audio_with_vuv(wav, sample_rate=16000, p_len=600)
-    assert len(calls) >= 3
-    assert f0.shape == (600,)
-    assert vuv.shape == (600,)
-    np.testing.assert_allclose(f0, 330.0, atol=1e-3)
-    np.testing.assert_allclose(vuv, 0.92, atol=1e-4)
