@@ -313,6 +313,8 @@ def tts_tab():
                         "rmvpe",
                         "fcpe",
                         "swift",
+                        "hspe",
+                        "hspe-fast",
                     ],
                     value="rmvpe",
                     interactive=True,
