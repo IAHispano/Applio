@@ -137,7 +137,7 @@ def _runtime_assets():
     return executable, model
 
 
-def _ffmpeg():
+def find_ffmpeg(error="Light cleanup requires FFmpeg. Install it or select Off."):
     name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
     for root in (
         os.environ.get("APPLIO_ROOT"),
@@ -148,7 +148,7 @@ def _ffmpeg():
             return str(Path(root) / name)
     found = shutil.which(name)
     if not found:
-        raise RuntimeError("Light cleanup requires FFmpeg. Install it or select Off.")
+        raise RuntimeError(error)
     return found
 
 
@@ -211,7 +211,7 @@ def cleanup_audio(audio, sample_rate, mode="off", strength=12):
             filters = f"apad=pad_dur=0.05,afftdn=nr={strength:g}:nf=-65:tn=1:gs=8,atrim=start_sample=1200:end_sample={length + 1200},asetpts=PTS-STARTPTS"
             _run(
                 [
-                    _ffmpeg(),
+                    find_ffmpeg(),
                     "-hide_banner",
                     "-loglevel",
                     "error",
