@@ -188,7 +188,9 @@ def inspect_checkpoint(path: str) -> dict:
         ),
         "speakers_id": (
             str(len(d["speaker_map"]))
-            if is_hsvc and isinstance(d.get("speaker_map"), dict) and len(d["speaker_map"]) > 0
+            if is_hsvc
+            and isinstance(d.get("speaker_map"), dict)
+            and len(d["speaker_map"]) > 0
             else _g("speakers_id", "0")
         ),
         "architecture": "HSVC" if is_hsvc else "RVC",

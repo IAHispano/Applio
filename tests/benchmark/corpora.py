@@ -83,7 +83,9 @@ def make_pink_noise(n: int, rng: np.random.Generator) -> np.ndarray:
     return pink
 
 
-def make_synthetic_rir(sr: int = BENCH_SR, rt60: float = 0.35, rng: Optional[np.random.Generator] = None) -> np.ndarray:
+def make_synthetic_rir(
+    sr: int = BENCH_SR, rt60: float = 0.35, rng: Optional[np.random.Generator] = None
+) -> np.ndarray:
     """Deterministic exponential-decay synthetic room impulse response."""
     rng = rng or np.random.default_rng(1234)
     n = int(round(sr * rt60))
@@ -98,7 +100,9 @@ def make_synthetic_rir(sr: int = BENCH_SR, rt60: float = 0.35, rng: Optional[np.
     return rir
 
 
-def apply_condition(wav: np.ndarray, condition: str, clip_id: str = "clip", sr: int = BENCH_SR) -> np.ndarray:
+def apply_condition(
+    wav: np.ndarray, condition: str, clip_id: str = "clip", sr: int = BENCH_SR
+) -> np.ndarray:
     """Apply a deterministic acoustic condition to a 48 kHz mono waveform."""
     w = wav.astype(np.float32).copy()
     if condition == "clean":
@@ -130,16 +134,20 @@ def make_silence_stress(duration_sec: float = 2.0, sr: int = BENCH_SR) -> np.nda
     return np.zeros(int(round(duration_sec * sr)), dtype=np.float32)
 
 
-def make_log_sweep_stress(duration_sec: float = 3.0, f0: float = 80.0, f1: float = 16000.0, sr: int = BENCH_SR) -> np.ndarray:
+def make_log_sweep_stress(
+    duration_sec: float = 3.0, f0: float = 80.0, f1: float = 16000.0, sr: int = BENCH_SR
+) -> np.ndarray:
     """Logarithmic sine sweep for measuring aliasing and 200 Hz STFT comb artifacts."""
     n = int(round(duration_sec * sr))
     t = np.arange(n, dtype=np.float64) / float(sr)
     k = (f1 / f0) ** (1.0 / duration_sec)
-    phase = 2.0 * np.pi * f0 * (k ** t - 1.0) / np.log(k)
+    phase = 2.0 * np.pi * f0 * (k**t - 1.0) / np.log(k)
     return (0.5 * np.sin(phase)).astype(np.float32)
 
 
-def make_synthetic_benchmark_suite(out_dir: str, clips_per_corpus: int = 3) -> Tuple[List[BenchmarkClip], Dict[str, str]]:
+def make_synthetic_benchmark_suite(
+    out_dir: str, clips_per_corpus: int = 3
+) -> Tuple[List[BenchmarkClip], Dict[str, str]]:
     """Generate a tiny self-contained synthetic 48 kHz benchmark dataset (for fast CPU/CI testing)."""
     os.makedirs(out_dir, exist_ok=True)
     clips: List[BenchmarkClip] = []
@@ -157,16 +165,36 @@ def make_synthetic_benchmark_suite(out_dir: str, clips_per_corpus: int = 3) -> T
         sf.write(p, sig, BENCH_SR)
         targets[spk] = p
 
-    for corpus, f_lo, f_hi in (("synth_speech", 110.0, 175.0), ("synth_singing", 220.0, 440.0)):
+    for corpus, f_lo, f_hi in (
+        ("synth_speech", 110.0, 175.0),
+        ("synth_singing", 220.0, 440.0),
+    ):
         for i in range(clips_per_corpus):
-            f_inst = f_lo + (f_hi - f_lo) * (0.5 + 0.5 * np.sin(2 * np.pi * (0.7 + 0.2 * i) * t))
+            f_inst = f_lo + (f_hi - f_lo) * (
+                0.5 + 0.5 * np.sin(2 * np.pi * (0.7 + 0.2 * i) * t)
+            )
             phase = 2 * np.pi * np.cumsum(f_inst) / float(BENCH_SR)
             env = (0.5 - 0.5 * np.cos(2 * np.pi * t / 2.0)) ** 0.5
-            wav = (env * (0.4 * np.sin(phase) + 0.2 * np.sin(2 * phase) + 0.1 * np.sin(3 * phase))).astype(np.float32)
+            wav = (
+                env
+                * (
+                    0.4 * np.sin(phase)
+                    + 0.2 * np.sin(2 * phase)
+                    + 0.1 * np.sin(3 * phase)
+                )
+            ).astype(np.float32)
             cid = f"{corpus}_{i:02d}"
             p = os.path.join(out_dir, f"{cid}.wav")
             sf.write(p, wav, BENCH_SR)
-            clips.append(BenchmarkClip(clip_id=cid, corpus=corpus, speaker=f"{corpus}_spk{i}", path=p, duration=2.0))
+            clips.append(
+                BenchmarkClip(
+                    clip_id=cid,
+                    corpus=corpus,
+                    speaker=f"{corpus}_spk{i}",
+                    path=p,
+                    duration=2.0,
+                )
+            )
     return clips, targets
 
 
@@ -188,7 +216,8 @@ def load_unseen_corpora_from_manifest(
         if corpus_name not in wanted:
             return
         valid = [
-            it for it in items
+            it
+            for it in items
             if min_sec <= float(it.get("duration", 0.0)) <= max_sec
             and os.path.exists(it["path"])
             and (pred is None or pred(it))
@@ -234,12 +263,18 @@ def load_unseen_corpora_from_manifest(
     _pick(
         ears,
         "unseen_ears_shout",
-        lambda x: any(k in (x.get("style", "") + x["id"]).lower() for k in ("yell", "shout", "loud", "anger", "angry")),
+        lambda x: any(
+            k in (x.get("style", "") + x["id"]).lower()
+            for k in ("yell", "shout", "loud", "anger", "angry")
+        ),
     )
     _pick(
         ears,
         "unseen_ears_speech",
-        lambda x: not any(k in (x.get("style", "") + x["id"]).lower() for k in ("whisper", "yell", "shout", "loud")),
+        lambda x: not any(
+            k in (x.get("style", "") + x["id"]).lower()
+            for k in ("whisper", "yell", "shout", "loud")
+        ),
     )
     _pick(m.get("unseen_spanish", []), "unseen_spanish")
     _pick(m.get("unseen_uk", []), "unseen_uk")

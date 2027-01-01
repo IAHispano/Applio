@@ -108,7 +108,14 @@ class FeatureInput:
             f0 = self.model.get_f0(x, filter_radius=0.03)
         elif self.f0_method == "fcpe":
             f0 = self.model.get_f0(x, p_len, filter_radius=0.006)
-        elif self.f0_method in ("swift", "swiftf0", "swift-f0", "hspe", "hspe-fast", "hspe_fast"):
+        elif self.f0_method in (
+            "swift",
+            "swiftf0",
+            "swift-f0",
+            "hspe",
+            "hspe-fast",
+            "hspe_fast",
+        ):
             f0 = self.model.get_f0(
                 x,
                 p_len=p_len,

@@ -334,7 +334,9 @@ def apply_soft_noise_gate(
 
     # Smooth soft-knee downward expander: gentle knee around threshold, 4:1 expansion below
     knee = max(2.0, float(knee_db))
-    below = (threshold_db + 0.25 * knee) - env_db  # > 0 as signal enters knee near threshold
+    below = (
+        threshold_db + 0.25 * knee
+    ) - env_db  # > 0 as signal enters knee near threshold
     att_db = np.zeros_like(env_db)
     in_knee = (below > 0.0) & (below < knee)
     att_db[in_knee] = (below[in_knee] ** 2) / (2.0 * knee) * 4.0

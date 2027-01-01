@@ -290,7 +290,9 @@ class Realtime:
             self.pipeline.prepare_index(index_rate)
 
         # Input audio is always float32
-        audio_input_48k = torch.as_tensor(audio_input, dtype=torch.float32, device=self.device)
+        audio_input_48k = torch.as_tensor(
+            audio_input, dtype=torch.float32, device=self.device
+        )
         if self.audio_48k_buffer is not None:
             circular_write(audio_input_48k, self.audio_48k_buffer)
         audio_input_16k = self.resample_in(audio_input_48k).to(self.dtype)
@@ -660,7 +662,9 @@ class VoiceChanger:
                         ] *= self.fade_in_window[:fade_len]
                 else:
                     audio[: self.crossfade_frame] *= self.fade_in_window
-                    audio[: self.crossfade_frame] += self.sola_buffer * self.fade_out_window
+                    audio[: self.crossfade_frame] += (
+                        self.sola_buffer * self.fade_out_window
+                    )
 
         # Pad if audio is shorter than block_size + crossfade_frame.
         _need = block_size + self.crossfade_frame
