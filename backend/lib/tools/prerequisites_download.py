@@ -32,7 +32,11 @@ def migrate_legacy_models(base_dir: str = "."):
                 except OSError:
                     pass
     if moved > 0:
-        print(f"Migrated {moved} existing model file(s) from legacy 'rvc/models/' to 'models/'.", flush=True)
+        print(
+            f"Migrated {moved} existing model file(s) from legacy 'rvc/models/' to 'models/'.",
+            flush=True,
+        )
+
 
 url_base = "https://huggingface.co/IAHispano/Applio/resolve/main/Resources"
 
@@ -251,7 +255,10 @@ def ensure_pretrained(vocoder, sample_rate):
                 flush=True,
             )
             with tqdm(
-                total=None, unit="iB", unit_scale=True, desc="Downloading HSVC pretrains"
+                total=None,
+                unit="iB",
+                unit_scale=True,
+                desc="Downloading HSVC pretrains",
             ) as bar:
                 for fname, dst in zip(files, paths):
                     if not is_downloaded(dst):

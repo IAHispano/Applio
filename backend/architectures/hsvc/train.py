@@ -34,7 +34,10 @@ def main():
         "--base-discriminator",
         "models/pretraineds/hsvc/HSVC-Base-48k_v5_21M_d.pth",
     ]
-    if not has_precision_flag and "precision" in inspect.signature(train_hsvc).parameters:
+    if (
+        not has_precision_flag
+        and "precision" in inspect.signature(train_hsvc).parameters
+    ):
         prefix.extend(["--precision", prec])
     hsvc_main([*prefix, *extra])
 

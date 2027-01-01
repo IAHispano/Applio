@@ -222,7 +222,9 @@ venv*/
 def _read_repo_version(repo_root: Path) -> str:
     cfg = repo_root / "assets" / "config_template.json"
     if cfg.is_file():
-        return str(json.loads(cfg.read_text(encoding="utf-8")).get("version", "unknown"))
+        return str(
+            json.loads(cfg.read_text(encoding="utf-8")).get("version", "unknown")
+        )
     return "unknown"
 
 
@@ -251,9 +253,15 @@ def _build_space_requirements(repo_root: Path) -> tuple[str, str]:
                 continue
             # Trim training extra on the inference-only public Space
             if pkg_name == "hsvc":
-                spec = re.sub(r"\[([^\]]*)\]", lambda m: "[" + ",".join(
-                    x.strip() for x in m.group(1).split(",") if x.strip() != "train"
-                ) + "]", spec)
+                spec = re.sub(
+                    r"\[([^\]]*)\]",
+                    lambda m: "["
+                    + ",".join(
+                        x.strip() for x in m.group(1).split(",") if x.strip() != "train"
+                    )
+                    + "]",
+                    spec,
+                )
             if pkg_name == "gradio":
                 m = re.search(r"==\s*([0-9][0-9A-Za-z._-]*)", spec)
                 if m:
@@ -332,7 +340,9 @@ thumbnail: >-
 """
 
 
-def stage_space_bundle(repo_root: Path, stage_dir: Path, tag: str | None = None) -> tuple[str, str]:
+def stage_space_bundle(
+    repo_root: Path, stage_dir: Path, tag: str | None = None
+) -> tuple[str, str]:
     """Export tracked repository files and overlay Hugging Face Space configuration."""
     stage_dir.mkdir(parents=True, exist_ok=True)
     ref = "HEAD"
@@ -343,13 +353,17 @@ def stage_space_bundle(repo_root: Path, stage_dir: Path, tag: str | None = None)
         check=False,
     )
     if proc.returncode == 0:
-        subprocess.run(["tar", "-x", "-C", str(stage_dir)], input=proc.stdout, check=True)
+        subprocess.run(
+            ["tar", "-x", "-C", str(stage_dir)], input=proc.stdout, check=True
+        )
     else:
         shutil.copytree(
             repo_root,
             stage_dir,
             dirs_exist_ok=True,
-            ignore=shutil.ignore_patterns(".git", "__pycache__", "*.pyc", ".venv", "env"),
+            ignore=shutil.ignore_patterns(
+                ".git", "__pycache__", "*.pyc", ".venv", "env"
+            ),
         )
 
     for rel in EXCLUDED_PATHS:
@@ -367,9 +381,15 @@ def stage_space_bundle(repo_root: Path, stage_dir: Path, tag: str | None = None)
     (stage_dir / "packages.txt").write_text(SPACE_PACKAGES_TXT, encoding="utf-8")
     (stage_dir / "requirements.txt").write_text(req_txt, encoding="utf-8")
     (stage_dir / ".gitignore").write_text(SPACE_GITIGNORE, encoding="utf-8")
-    (stage_dir / "README.md").write_text(_build_space_readme(gradio_version, app_version), encoding="utf-8")
+    (stage_dir / "README.md").write_text(
+        _build_space_readme(gradio_version, app_version), encoding="utf-8"
+    )
 
-    for placeholder in ("logs/.gitkeep", "models/.gitkeep", "assets/audios/audio-others/.gitkeep"):
+    for placeholder in (
+        "logs/.gitkeep",
+        "models/.gitkeep",
+        "assets/audios/audio-others/.gitkeep",
+    ):
         p = stage_dir / placeholder
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(b"")
@@ -393,7 +413,10 @@ def sync_spaces(
     pkg_bytes = (stage_dir / "packages.txt").read_bytes()
 
     for space_id in spaces:
-        print(f"[sync-hf-space] Uploading bundle -> https://huggingface.co/spaces/{space_id}", flush=True)
+        print(
+            f"[sync-hf-space] Uploading bundle -> https://huggingface.co/spaces/{space_id}",
+            flush=True,
+        )
         info = api.upload_folder(
             folder_path=str(stage_dir),
             repo_id=space_id,
@@ -407,7 +430,13 @@ def sync_spaces(
         # Verify critical Space config files were not filtered out
         rem_files = set(api.list_repo_files(space_id, repo_type="space"))
         rem_req = Path(
-            hf_hub_download(space_id, "requirements.txt", repo_type="space", token=token, force_download=True)
+            hf_hub_download(
+                space_id,
+                "requirements.txt",
+                repo_type="space",
+                token=token,
+                force_download=True,
+            )
         ).read_bytes()
         if rem_req != req_bytes or "packages.txt" not in rem_files:
             ops = [
@@ -423,21 +452,42 @@ def sync_spaces(
                 operations=ops,
                 commit_message=f"{commit_message} (ensure Space configs)",
             )
-            print(f"[sync-hf-space] Synced configs {space_id}: {info2.commit_url}", flush=True)
+            print(
+                f"[sync-hf-space] Synced configs {space_id}: {info2.commit_url}",
+                flush=True,
+            )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Sync Applio release bundle to Hugging Face Spaces.")
+    parser = argparse.ArgumentParser(
+        description="Sync Applio release bundle to Hugging Face Spaces."
+    )
     parser.add_argument(
         "--spaces",
         nargs="+",
         default=list(DEFAULT_SPACES),
         help="Target Hugging Face Space repo IDs (default: IAHispano/Applio)",
     )
-    parser.add_argument("--tag", default=None, help="Release version/tag label for commit message and README")
-    parser.add_argument("--token", default=None, help="Hugging Face write token (defaults to HF_TOKEN env var)")
-    parser.add_argument("--dry-run", action="store_true", help="Build and validate staging bundle without uploading")
-    parser.add_argument("--keep-staging", default=None, help="Optional directory to preserve staged bundle")
+    parser.add_argument(
+        "--tag",
+        default=None,
+        help="Release version/tag label for commit message and README",
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="Hugging Face write token (defaults to HF_TOKEN env var)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Build and validate staging bundle without uploading",
+    )
+    parser.add_argument(
+        "--keep-staging",
+        default=None,
+        help="Optional directory to preserve staged bundle",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parents[2]
@@ -451,7 +501,9 @@ def main() -> int:
         stage_dir = Path(tmp_ctx.name)
 
     try:
-        app_version, gradio_version = stage_space_bundle(repo_root, stage_dir, tag=args.tag)
+        app_version, gradio_version = stage_space_bundle(
+            repo_root, stage_dir, tag=args.tag
+        )
         print(
             f"[sync-hf-space] Staged Applio v{app_version} (Gradio {gradio_version}, Python {PYTHON_VERSION}) "
             f"in {stage_dir}",
@@ -462,9 +514,16 @@ def main() -> int:
             print((stage_dir / "requirements.txt").read_text(encoding="utf-8"))
             return 0
 
-        token = args.token or os.environ.get("HF_TOKEN") or os.environ.get("HUGGINGFACE_HUB_TOKEN")
+        token = (
+            args.token
+            or os.environ.get("HF_TOKEN")
+            or os.environ.get("HUGGINGFACE_HUB_TOKEN")
+        )
         if not token:
-            print("ERROR: HF_TOKEN environment variable (or --token) is required.", file=sys.stderr)
+            print(
+                "ERROR: HF_TOKEN environment variable (or --token) is required.",
+                file=sys.stderr,
+            )
             return 1
 
         commit_msg = f"Sync Applio v{app_version} release to Hugging Face Space"

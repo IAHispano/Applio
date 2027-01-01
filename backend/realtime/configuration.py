@@ -94,7 +94,15 @@ def apply_config_update(instance, current, message):
         else pipeline.vc
     )
     method = candidate.get("f0_method", pipeline.f0_method)
-    if method not in ("crepe", "rmvpe", "fcpe", "swift", "hspe", "hspe-fast", "hspe_fast"):
+    if method not in (
+        "crepe",
+        "rmvpe",
+        "fcpe",
+        "swift",
+        "hspe",
+        "hspe-fast",
+        "hspe_fast",
+    ):
         raise ValueError("Invalid f0_method")
     pitch_model = (
         pipeline.setup_f0(method) if method != pipeline.f0_method else pipeline.f0_model

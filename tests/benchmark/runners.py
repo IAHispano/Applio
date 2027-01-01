@@ -68,7 +68,14 @@ class VCModelRunner(ABC):
 
 
 class PassthroughRunner(VCModelRunner):
-    def convert(self, wav_48k, sr=BENCH_SR, target_speaker=None, target_ref_wav=None, pitch_shift=0.0):
+    def convert(
+        self,
+        wav_48k,
+        sr=BENCH_SR,
+        target_speaker=None,
+        target_ref_wav=None,
+        pitch_shift=0.0,
+    ):
         return wav_48k.astype(np.float32).copy()
 
     def metadata(self):
@@ -78,14 +85,28 @@ class PassthroughRunner(VCModelRunner):
 class DegradedBaselineRunner(VCModelRunner):
     """Lightweight synthetic baseline (adds deterministic mild noise) for CPU/CI benchmark testing."""
 
-    def convert(self, wav_48k, sr=BENCH_SR, target_speaker=None, target_ref_wav=None, pitch_shift=0.0):
+    def convert(
+        self,
+        wav_48k,
+        sr=BENCH_SR,
+        target_speaker=None,
+        target_ref_wav=None,
+        pitch_shift=0.0,
+    ):
         rng = np.random.default_rng(12345)
         noise_level = float(self.cfg.get("noise_level", 0.02))
-        out = wav_48k.astype(np.float32) + noise_level * rng.standard_normal(len(wav_48k)).astype(np.float32)
+        out = wav_48k.astype(np.float32) + noise_level * rng.standard_normal(
+            len(wav_48k)
+        ).astype(np.float32)
         return np.clip(out, -1.0, 1.0).astype(np.float32)
 
     def metadata(self):
-        return {"name": self.name, "kind": "degraded_baseline", "params_m": 0.0, "fp16_mb": 0.0}
+        return {
+            "name": self.name,
+            "kind": "degraded_baseline",
+            "params_m": 0.0,
+            "fp16_mb": 0.0,
+        }
 
 
 class HSVCRunner(VCModelRunner):
@@ -115,9 +136,22 @@ class HSVCRunner(VCModelRunner):
         self.pipe = None
         super().teardown()
 
-    def convert(self, wav_48k, sr=BENCH_SR, target_speaker=None, target_ref_wav=None, pitch_shift=0.0):
-        spk = target_speaker if target_speaker is not None else self.cfg.get("speaker_id", 0)
-        use_ref = bool(self.cfg.get("use_ref_audio", False)) and (target_ref_wav is not None)
+    def convert(
+        self,
+        wav_48k,
+        sr=BENCH_SR,
+        target_speaker=None,
+        target_ref_wav=None,
+        pitch_shift=0.0,
+    ):
+        spk = (
+            target_speaker
+            if target_speaker is not None
+            else self.cfg.get("speaker_id", 0)
+        )
+        use_ref = bool(self.cfg.get("use_ref_audio", False)) and (
+            target_ref_wav is not None
+        )
         out = self.pipe.convert_array(
             wav_48k,
             orig_sr=sr,
@@ -130,15 +164,35 @@ class HSVCRunner(VCModelRunner):
             ref_audio=(target_ref_wav, sr) if use_ref else None,
         )
         if self.pipe.sr != BENCH_SR:
-            out = soxr.resample(out.astype(np.float32), self.pipe.sr, BENCH_SR, quality="HQ").astype(np.float32)
+            out = soxr.resample(
+                out.astype(np.float32), self.pipe.sr, BENCH_SR, quality="HQ"
+            ).astype(np.float32)
         return np.clip(out, -1.0, 1.0).astype(np.float32)
 
-    def convert_streaming(self, wav_48k, sr=BENCH_SR, target_speaker=None, target_ref_wav=None, pitch_shift=0.0, chunk_ms=80):
+    def convert_streaming(
+        self,
+        wav_48k,
+        sr=BENCH_SR,
+        target_speaker=None,
+        target_ref_wav=None,
+        pitch_shift=0.0,
+        chunk_ms=80,
+    ):
         import time
 
-        spk = target_speaker if target_speaker is not None else self.cfg.get("speaker_id", 0)
-        use_ref = bool(self.cfg.get("use_ref_audio", False)) and (target_ref_wav is not None)
-        ref_timbre = self.pipe.extract_reference_timbre((target_ref_wav, sr)) if use_ref else None
+        spk = (
+            target_speaker
+            if target_speaker is not None
+            else self.cfg.get("speaker_id", 0)
+        )
+        use_ref = bool(self.cfg.get("use_ref_audio", False)) and (
+            target_ref_wav is not None
+        )
+        ref_timbre = (
+            self.pipe.extract_reference_timbre((target_ref_wav, sr))
+            if use_ref
+            else None
+        )
         sid = 0 if ref_timbre is not None else self.pipe.resolve_speaker(spk)
         content, f0, vuv, edb, hf = self.pipe.extract_features(wav_48k, sr)
         if pitch_shift != 0.0:
@@ -161,10 +215,19 @@ class HSVCRunner(VCModelRunner):
             chunk_times_ms.append((time.perf_counter() - started) * 1000.0)
 
         # Time generator calls while exercising the same phase handling and OLA as inference.
-        with streamer.model.register_forward_pre_hook(start_timer), streamer.model.register_forward_hook(stop_timer):
+        with streamer.model.register_forward_pre_hook(
+            start_timer
+        ), streamer.model.register_forward_hook(stop_timer):
             wav = streamer.stream_full_features(
-                content, f0, vuv, edb, hf, sid, chunk_frames=chunk_frames,
-                noise_scale=float(self.cfg.get("noise_scale", 1.0)), ref_timbre=ref_timbre,
+                content,
+                f0,
+                vuv,
+                edb,
+                hf,
+                sid,
+                chunk_frames=chunk_frames,
+                noise_scale=float(self.cfg.get("noise_scale", 1.0)),
+                ref_timbre=ref_timbre,
             )
         return {"wav": wav, "chunk_ms_list": chunk_times_ms}
 
@@ -198,7 +261,14 @@ class RVCRunner(VCModelRunner):
         self.vc = None
         super().teardown()
 
-    def convert(self, wav_48k, sr=BENCH_SR, target_speaker=None, target_ref_wav=None, pitch_shift=0.0):
+    def convert(
+        self,
+        wav_48k,
+        sr=BENCH_SR,
+        target_speaker=None,
+        target_ref_wav=None,
+        pitch_shift=0.0,
+    ):
         with tempfile.TemporaryDirectory() as td:
             in_p = os.path.join(td, "in.wav")
             out_p = os.path.join(td, "out.wav")
@@ -224,7 +294,9 @@ class RVCRunner(VCModelRunner):
             if out.ndim > 1:
                 out = out.mean(axis=1)
             if out_sr != BENCH_SR:
-                out = soxr.resample(out, out_sr, BENCH_SR, quality="HQ").astype(np.float32)
+                out = soxr.resample(out, out_sr, BENCH_SR, quality="HQ").astype(
+                    np.float32
+                )
             return np.clip(out, -1.0, 1.0).astype(np.float32)
 
     def metadata(self):

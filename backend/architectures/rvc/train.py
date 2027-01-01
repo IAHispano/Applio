@@ -30,7 +30,12 @@ from tqdm import tqdm
 now_dir = os.getcwd()
 sys.path.append(os.path.join(now_dir))
 
-from backend.train.losses import discriminator_loss, feature_loss, generator_loss, kl_loss
+from backend.train.losses import (
+    discriminator_loss,
+    feature_loss,
+    generator_loss,
+    kl_loss,
+)
 from backend.train.mel_processing import (
     MultiScaleMelSpectrogramLoss,
     mel_spectrogram_torch,

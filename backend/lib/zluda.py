@@ -191,6 +191,7 @@ if torch.cuda.is_available() and torch.cuda.get_device_name().endswith("[ZLUDA]"
     torch.stft = z_stft
     torch.jit.script = z_jit
 
+
 # MIOpen has no usable dilated 1D convolution kernel on some AMD architectures. On gfx1100 the
 # identical FLOPs run ~30x slower dilated than undilated, and the HiFi-GAN / NSF ResBlocks are built
 # on dilations (1, 3, 5), so this dominates both training and inference.

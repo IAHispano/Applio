@@ -19,8 +19,14 @@ FAST_RIGHT_FRAMES = 4
 SILENCE_PEAK = 1e-5
 
 _WEIGHTS = {
-    "hspe_offline_v2.1.0.onnx": ("hspe_offline.onnx", "73831bdde2f94ab31297d86fa36d8a76e4b8deb08d14509f46900338cf7695fd"),
-    "hspe_fast_v2.1.0.onnx": ("hspe_fast.onnx", "fcb28b09dc165072ca3610918f9cdc93bca7c72a6460aec3a5b652acd21fec35"),
+    "hspe_offline_v2.1.0.onnx": (
+        "hspe_offline.onnx",
+        "73831bdde2f94ab31297d86fa36d8a76e4b8deb08d14509f46900338cf7695fd",
+    ),
+    "hspe_fast_v2.1.0.onnx": (
+        "hspe_fast.onnx",
+        "fcb28b09dc165072ca3610918f9cdc93bca7c72a6460aec3a5b652acd21fec35",
+    ),
 }
 
 _VARIANT_FILES = {
@@ -272,9 +278,7 @@ class HSPEPredictor:
                     has_prev = prev_w > 0
                     tot_w = prev_w + w
                     agree = has_prev & (
-                        np.abs(
-                            np.log(np.maximum(ps, 1.0) / np.maximum(pitch[sl], 1.0))
-                        )
+                        np.abs(np.log(np.maximum(ps, 1.0) / np.maximum(pitch[sl], 1.0)))
                         < 0.12
                     )
                     p_dom = np.where(~has_prev | (w >= prev_w), ps, pitch[sl])
@@ -343,7 +347,9 @@ class HSPEPredictor:
             ).astype(np.float64)
             return f0, c_out.astype(np.float32)
 
-        target_timestamps = np.arange(p_len, dtype=np.float64) * (hop_size / sample_rate)
+        target_timestamps = np.arange(p_len, dtype=np.float64) * (
+            hop_size / sample_rate
+        )
         conf_interp = np.interp(
             target_timestamps, timestamps, confidence, left=0.0, right=0.0
         )

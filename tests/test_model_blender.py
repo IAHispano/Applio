@@ -88,7 +88,9 @@ class ModelBlenderResultTest(unittest.TestCase):
                 {
                     "architecture": "hsvc",
                     "weight": {
-                        "timbre_bank.global_emb.weight": torch.full((idx + 1, 4), float(idx)),
+                        "timbre_bank.global_emb.weight": torch.full(
+                            (idx + 1, 4), float(idx)
+                        ),
                         "step_buf": torch.tensor([7], dtype=torch.int64),
                     },
                     "config": {"sample_rate": 48000},
@@ -107,7 +109,9 @@ class ModelBlenderResultTest(unittest.TestCase):
         self.assertEqual(blended["architecture"], "hsvc")
         self.assertEqual(blended["embedder_model"], "spin-v2")
         self.assertEqual(blended["weight"]["step_buf"].dtype, torch.int64)
-        self.assertEqual(tuple(blended["weight"]["timbre_bank.global_emb.weight"].shape), (2, 4))
+        self.assertEqual(
+            tuple(blended["weight"]["timbre_bank.global_emb.weight"].shape), (2, 4)
+        )
 
 
 if __name__ == "__main__":

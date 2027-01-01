@@ -75,7 +75,9 @@ def run_benchmark(
     os.makedirs(results_dir, exist_ok=True)
     target_refs = target_refs or {}
     loaded_refs: Dict[str, np.ndarray] = {
-        k: load_audio_48k(p, BENCH_SR) for k, p in target_refs.items() if os.path.exists(p)
+        k: load_audio_48k(p, BENCH_SR)
+        for k, p in target_refs.items()
+        if os.path.exists(p)
     }
 
     evaluator = MetricEvaluator(
@@ -124,14 +126,30 @@ def run_benchmark(
         if not os.path.exists(stress_p):
             t0 = targets[0]
             ref_w0 = loaded_refs.get(str(t0))
-            sil_out = runner.convert(sil_wav, BENCH_SR, target_speaker=t0, target_ref_wav=ref_w0, pitch_shift=0.0)
-            sweep_out = runner.convert(sweep_wav, BENCH_SR, target_speaker=t0, target_ref_wav=ref_w0, pitch_shift=0.0)
+            sil_out = runner.convert(
+                sil_wav,
+                BENCH_SR,
+                target_speaker=t0,
+                target_ref_wav=ref_w0,
+                pitch_shift=0.0,
+            )
+            sweep_out = runner.convert(
+                sweep_wav,
+                BENCH_SR,
+                target_speaker=t0,
+                target_ref_wav=ref_w0,
+                pitch_shift=0.0,
+            )
             stress_res = {
                 "model": mname,
                 "metadata": meta,
                 "silence_floor_dbfs": round(silence_floor_dbfs(sil_out), 2),
-                "sweep_comb_200hz_db": round(comb_200hz_prominence_db(sweep_out, BENCH_SR), 3),
-                "sweep_hf_ratio_db": round(hf_bandwidth_ratio_db(sweep_out, BENCH_SR), 2),
+                "sweep_comb_200hz_db": round(
+                    comb_200hz_prominence_db(sweep_out, BENCH_SR), 3
+                ),
+                "sweep_hf_ratio_db": round(
+                    hf_bandwidth_ratio_db(sweep_out, BENCH_SR), 2
+                ),
             }
             with open(stress_p, "w", encoding="utf-8") as f:
                 json.dump(stress_res, f, indent=2)
@@ -147,7 +165,9 @@ def run_benchmark(
         with open(jsonl_p, "a", encoding="utf-8") as f_out:
             for idx, (clip, cond, tgt) in enumerate(pending, 1):
                 clean_src = clean_cache[clip.clip_id]
-                deg_src = apply_condition(clean_src, cond, clip_id=clip.clip_id, sr=BENCH_SR)
+                deg_src = apply_condition(
+                    clean_src, cond, clip_id=clip.clip_id, sr=BENCH_SR
+                )
                 ref_w = loaded_refs.get(str(tgt))
 
                 t_c0 = time.perf_counter()
@@ -163,7 +183,13 @@ def run_benchmark(
                 if save_audio_dir and cond == "clean":
                     adir = os.path.join(save_audio_dir, safe_name, clip.corpus)
                     os.makedirs(adir, exist_ok=True)
-                    sf.write(os.path.join(adir, f"{clip.clip_id}_{tgt}.flac"), out_wav, BENCH_SR, format="FLAC", subtype="PCM_16")
+                    sf.write(
+                        os.path.join(adir, f"{clip.clip_id}_{tgt}.flac"),
+                        out_wav,
+                        BENCH_SR,
+                        format="FLAC",
+                        subtype="PCM_16",
+                    )
 
                 scores = evaluator.evaluate_pair(
                     clean_src_wav=clean_src,
@@ -182,8 +208,17 @@ def run_benchmark(
                     "condition": cond,
                     "duration_s": round(len(clean_src) / float(BENCH_SR), 3),
                     "infer_s": round(elapsed_s, 4),
-                    "rtf": round(elapsed_s / max(len(clean_src) / float(BENCH_SR), 1e-3), 5),
-                    **{k: (None if isinstance(v, float) and np.isnan(v) else round(float(v), 5)) for k, v in scores.items()},
+                    "rtf": round(
+                        elapsed_s / max(len(clean_src) / float(BENCH_SR), 1e-3), 5
+                    ),
+                    **{
+                        k: (
+                            None
+                            if isinstance(v, float) and np.isnan(v)
+                            else round(float(v), 5)
+                        )
+                        for k, v in scores.items()
+                    },
                 }
                 f_out.write(json.dumps(rec) + "\n")
                 f_out.flush()
@@ -200,15 +235,29 @@ def run_benchmark(
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run the Applio / HSVC Voice Conversion Benchmark Suite")
-    parser.add_argument("--config", type=str, default="", help="Path to benchmark JSON config")
+    parser = argparse.ArgumentParser(
+        description="Run the Applio / HSVC Voice Conversion Benchmark Suite"
+    )
+    parser.add_argument(
+        "--config", type=str, default="", help="Path to benchmark JSON config"
+    )
     parser.add_argument("--results-dir", type=str, default="tests/benchmark/results")
-    parser.add_argument("--manifest", type=str, default="logs/pretrain_v2/manifest.json")
+    parser.add_argument(
+        "--manifest", type=str, default="logs/pretrain_v2/manifest.json"
+    )
     parser.add_argument("--clips-per-corpus", type=int, default=6)
-    parser.add_argument("--conditions", type=str, default="clean,noisy_snr15,reverb_room,mic_bandlimit,quiet_m12db")
+    parser.add_argument(
+        "--conditions",
+        type=str,
+        default="clean,noisy_snr15,reverb_room,mic_bandlimit,quiet_m12db",
+    )
     parser.add_argument("--device", type=str, default="cuda")
     parser.add_argument("--save-audio-dir", type=str, default="")
-    parser.add_argument("--synthetic", action="store_true", help="Run fast self-contained CPU synthetic smoke benchmark")
+    parser.add_argument(
+        "--synthetic",
+        action="store_true",
+        help="Run fast self-contained CPU synthetic smoke benchmark",
+    )
     parser.add_argument("--no-contentvec", action="store_true")
     parser.add_argument("--no-rmvpe", action="store_true")
     parser.add_argument("--no-wavlm-sv", action="store_true")
@@ -221,11 +270,27 @@ def main():
 
     if args.synthetic:
         synth_dir = os.path.join(args.results_dir, "_synth_audio")
-        clips, target_refs = make_synthetic_benchmark_suite(synth_dir, clips_per_corpus=3)
+        clips, target_refs = make_synthetic_benchmark_suite(
+            synth_dir, clips_per_corpus=3
+        )
         models_cfg = [
-            {"name": "Passthrough (Ref)", "kind": "passthru", "targets": ["synth_tgt_0"]},
-            {"name": "MildNoise-Baseline", "kind": "degraded_baseline", "noise_level": 0.015, "targets": ["synth_tgt_0"]},
-            {"name": "HeavyNoise-Baseline", "kind": "degraded_baseline", "noise_level": 0.08, "targets": ["synth_tgt_0"]},
+            {
+                "name": "Passthrough (Ref)",
+                "kind": "passthru",
+                "targets": ["synth_tgt_0"],
+            },
+            {
+                "name": "MildNoise-Baseline",
+                "kind": "degraded_baseline",
+                "noise_level": 0.015,
+                "targets": ["synth_tgt_0"],
+            },
+            {
+                "name": "HeavyNoise-Baseline",
+                "kind": "degraded_baseline",
+                "noise_level": 0.08,
+                "targets": ["synth_tgt_0"],
+            },
         ]
         run_benchmark(
             models_cfg=models_cfg,
@@ -241,7 +306,9 @@ def main():
         return
 
     if not args.config or not os.path.exists(args.config):
-        raise FileNotFoundError(f"Provide --config <path.json> or --synthetic (missing: {args.config})")
+        raise FileNotFoundError(
+            f"Provide --config <path.json> or --synthetic (missing: {args.config})"
+        )
 
     with open(args.config, encoding="utf-8") as f:
         cfg = json.load(f)
@@ -258,7 +325,10 @@ def main():
         clips_per_corpus=clips_per_corpus,
         corpora=corpora,
     )
-    print(f"[Benchmark] Loaded {len(clips)} unseen benchmark clips across {len({c.corpus for c in clips})} corpora.", flush=True)
+    print(
+        f"[Benchmark] Loaded {len(clips)} unseen benchmark clips across {len({c.corpus for c in clips})} corpora.",
+        flush=True,
+    )
 
     run_benchmark(
         models_cfg=models_cfg,

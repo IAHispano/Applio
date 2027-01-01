@@ -30,9 +30,7 @@ def progress_str(remaining, total):
 
 
 model_root = os.path.join(now_dir, "logs")
-custom_embedder_root = os.path.join(
-    now_dir, "models", "embedders", "embedders_custom"
-)
+custom_embedder_root = os.path.join(now_dir, "models", "embedders", "embedders_custom")
 
 os.makedirs(custom_embedder_root, exist_ok=True)
 
@@ -1278,7 +1276,14 @@ def realtime_tab():
                     )
                     f0_method = gr.Dropdown(
                         filterable=False,
-                        choices=["rmvpe", "fcpe", "crepe", "swift", "hspe", "hspe-fast"],
+                        choices=[
+                            "rmvpe",
+                            "fcpe",
+                            "crepe",
+                            "swift",
+                            "hspe",
+                            "hspe-fast",
+                        ],
                         value="swift",
                         label=i18n("Pitch extraction algorithm"),
                         info=i18n(

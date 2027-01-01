@@ -36,7 +36,9 @@ def compute_log_rms_10ms(wav: np.ndarray, sr: int = BENCH_SR) -> np.ndarray:
     return (20.0 * np.log10(np.maximum(rms, 1e-6))).astype(np.float32)
 
 
-def rms_dynamics_corr(src_wav: np.ndarray, out_wav: np.ndarray, sr: int = BENCH_SR) -> float:
+def rms_dynamics_corr(
+    src_wav: np.ndarray, out_wav: np.ndarray, sr: int = BENCH_SR
+) -> float:
     n = min(len(src_wav), len(out_wav))
     if n < sr // 10:
         return float("nan")
@@ -73,7 +75,11 @@ def comb_200hz_prominence_db(wav: np.ndarray, sr: int = BENCH_SR) -> float:
         if idx < 10 or idx + 10 >= len(mag_db):
             continue
         peak = float(np.max(mag_db[idx - 1 : idx + 2]))
-        nb = float(np.median(np.concatenate([mag_db[idx - 8 : idx - 3], mag_db[idx + 4 : idx + 9]])))
+        nb = float(
+            np.median(
+                np.concatenate([mag_db[idx - 8 : idx - 3], mag_db[idx + 4 : idx + 9]])
+            )
+        )
         proms.append(peak - nb)
     return float(np.mean(proms)) if proms else 0.0
 
@@ -85,7 +91,9 @@ def hf_bandwidth_ratio_db(wav: np.ndarray, sr: int = BENCH_SR) -> float:
     spec = np.abs(np.fft.rfft(wav.astype(np.float64))) ** 2
     freqs = np.fft.rfftfreq(len(wav), d=1.0 / sr)
     low = float(np.mean(spec[(freqs >= 100.0) & (freqs < 8000.0)]) + 1e-20)
-    high = float(np.mean(spec[(freqs >= 8000.0) & (freqs <= min(20000.0, sr * 0.48))]) + 1e-20)
+    high = float(
+        np.mean(spec[(freqs >= 8000.0) & (freqs <= min(20000.0, sr * 0.48))]) + 1e-20
+    )
     return float(10.0 * np.log10(high / low))
 
 
@@ -181,25 +189,34 @@ class MetricEvaluator:
     def _get_cv(self):
         if self._cv is None and self.enable_contentvec:
             from backend.lib.utils import load_embedding
+
             self._cv = load_embedding("contentvec").to(self.device).eval()
         return self._cv
 
     def _get_rmvpe(self):
         if self._rmvpe is None and self.enable_rmvpe:
             from backend.lib.predictors.RMVPE import RMVPE0Predictor
+
             self._rmvpe = RMVPE0Predictor(self.rmvpe_path, device=self.device)
         return self._rmvpe
 
     def _get_sv(self):
         if self._sv is None and self.enable_wavlm_sv:
             from transformers import WavLMForXVector
-            self._sv = WavLMForXVector.from_pretrained("microsoft/wavlm-base-plus-sv").to(self.device).eval()
+
+            self._sv = (
+                WavLMForXVector.from_pretrained("microsoft/wavlm-base-plus-sv")
+                .to(self.device)
+                .eval()
+            )
         return self._sv
 
     def _to_16k(self, wav: np.ndarray, sr: int) -> np.ndarray:
         if sr == 16000:
             return wav.astype(np.float32)
-        return soxr.resample(wav.astype(np.float32), sr, 16000, quality="HQ").astype(np.float32)
+        return soxr.resample(wav.astype(np.float32), sr, 16000, quality="HQ").astype(
+            np.float32
+        )
 
     @torch.inference_mode()
     def extract_f0(self, wav: np.ndarray, sr: int = BENCH_SR) -> np.ndarray:
@@ -213,7 +230,9 @@ class MetricEvaluator:
         return rmvpe.infer_from_audio(w16, thred=0.03).astype(np.float32)
 
     @torch.inference_mode()
-    def contentvec_similarity(self, clean_src: np.ndarray, out_wav: np.ndarray, sr: int = BENCH_SR) -> float:
+    def contentvec_similarity(
+        self, clean_src: np.ndarray, out_wav: np.ndarray, sr: int = BENCH_SR
+    ) -> float:
         cv = self._get_cv()
         if cv is None:
             return float("nan")
@@ -237,7 +256,9 @@ class MetricEvaluator:
         return float(np.mean(cos))
 
     @torch.inference_mode()
-    def wavlm_sv_embedding(self, wav: np.ndarray, sr: int = BENCH_SR, cache_key: Optional[str] = None) -> Optional[np.ndarray]:
+    def wavlm_sv_embedding(
+        self, wav: np.ndarray, sr: int = BENCH_SR, cache_key: Optional[str] = None
+    ) -> Optional[np.ndarray]:
         if cache_key and cache_key in self._sv_cache:
             return self._sv_cache[cache_key]
         sv = self._get_sv()
@@ -246,7 +267,9 @@ class MetricEvaluator:
         w16 = self._to_16k(wav, sr)
         if len(w16) < 4000:
             return None
-        emb = sv(torch.from_numpy(w16).to(self.device).unsqueeze(0)).embeddings[0].float()
+        emb = (
+            sv(torch.from_numpy(w16).to(self.device).unsqueeze(0)).embeddings[0].float()
+        )
         emb = F.normalize(emb, dim=-1).cpu().numpy()
         if cache_key:
             self._sv_cache[cache_key] = emb
@@ -266,12 +289,18 @@ class MetricEvaluator:
         out["rms_corr"] = rms_dynamics_corr(clean_src_wav, out_wav, sr=sr)
         out["comb_200hz_db"] = comb_200hz_prominence_db(out_wav, sr=sr)
         out["hf_ratio_db"] = hf_bandwidth_ratio_db(out_wav, sr=sr)
-        out["contentvec_sim"] = self.contentvec_similarity(clean_src_wav, out_wav, sr=sr)
+        out["contentvec_sim"] = self.contentvec_similarity(
+            clean_src_wav, out_wav, sr=sr
+        )
 
         if self.enable_rmvpe:
             f0_ref = self.extract_f0(clean_src_wav, sr=sr)
             f0_est = self.extract_f0(out_wav, sr=sr)
-            out.update(pitch_f1_and_cents(f0_ref, f0_est, pitch_shift_semitones=pitch_shift_semitones))
+            out.update(
+                pitch_f1_and_cents(
+                    f0_ref, f0_est, pitch_shift_semitones=pitch_shift_semitones
+                )
+            )
         else:
             out["pitch_f1_50c"] = float("nan")
             out["f0_cents_med"] = float("nan")
@@ -279,7 +308,9 @@ class MetricEvaluator:
         if self.enable_wavlm_sv and target_ref_wav is not None:
             e_out = self.wavlm_sv_embedding(out_wav, sr=sr)
             e_src = self.wavlm_sv_embedding(clean_src_wav, sr=sr)
-            e_tgt = self.wavlm_sv_embedding(target_ref_wav, sr=sr, cache_key=target_cache_key)
+            e_tgt = self.wavlm_sv_embedding(
+                target_ref_wav, sr=sr, cache_key=target_cache_key
+            )
             if e_out is not None and e_src is not None and e_tgt is not None:
                 out["sv_target"] = float(np.dot(e_out, e_tgt))
                 out["sv_source"] = float(np.dot(e_out, e_src))
