@@ -376,6 +376,7 @@ def run(
 
     # Create datasets and dataloaders
     from backend.train.data_utils import (
+        BUCKET_BOUNDARIES,
         DistributedBucketSampler,
         TextAudioCollateMultiNSFsid,
         TextAudioLoaderMultiNSFsid,
@@ -386,7 +387,7 @@ def run(
     train_sampler = DistributedBucketSampler(
         train_dataset,
         batch_size,
-        [50, 100, 200, 300, 400, 500, 600, 700, 800, 900],
+        list(BUCKET_BOUNDARIES),
         num_replicas=n_gpus,
         rank=rank,
         shuffle=True,
