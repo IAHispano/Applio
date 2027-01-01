@@ -1,10 +1,16 @@
 import os
 import numpy as np
+import soundfile as sf
 import torch
 import torch.utils.data
 
 from backend.train.mel_processing import spectrogram_torch
 from backend.train.utils import load_filepaths_and_text, load_wav_to_torch
+
+# Lengths in spectrogram frames of 10 ms. Clips outside the first and the last
+# boundary are never sampled, 37 keeps the ones from 0.38 seconds on.
+MAX_FRAMES = 900
+BUCKET_BOUNDARIES = [37, 100, 200, 300, 400, 500, 600, 700, 800, MAX_FRAMES]
 
 
 class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
@@ -33,6 +39,7 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
         """
         audiopaths_and_text_new = []
         lengths = []
+        too_long = 0
         for audiopath, text, pitch, pitchf, dv in self.audiopaths_and_text:
             if self.min_text_len <= len(text) and len(text) <= self.max_text_len:
                 if not os.path.exists(audiopath):
@@ -58,7 +65,16 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
                         )
                         continue
                 audiopaths_and_text_new.append([audiopath, text, pitch, pitchf, dv])
-                lengths.append(os.path.getsize(audiopath) // (3 * self.hop_length))
+                # Read the header, the file size depends on the sample format
+                frames = sf.info(audiopath).frames // self.hop_length
+                too_long += frames > MAX_FRAMES
+                lengths.append(min(frames, MAX_FRAMES))
+        if too_long:
+            print(
+                f"Warning: {too_long} of {len(lengths)} audio segments are longer than "
+                f"{MAX_FRAMES // 100} seconds, only the start of each is used for training. "
+                "Cut them shorter in preprocess to use all of the audio."
+            )
         self.audiopaths_and_text = audiopaths_and_text_new
         self.lengths = lengths
 
@@ -121,7 +137,7 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
         phone = np.repeat(phone, 2, axis=0)
         pitch = np.load(pitch)
         pitchf = np.load(pitchf)
-        n_num = min(phone.shape[0], 900)
+        n_num = min(phone.shape[0], MAX_FRAMES)
         phone = phone[:n_num, :]
         pitch = pitch[:n_num]
         pitchf = pitchf[:n_num]
@@ -142,7 +158,7 @@ class TextAudioLoaderMultiNSFsid(torch.utils.data.Dataset):
             raise ValueError(
                 f"{sample_rate} SR doesn't match target {self.sample_rate} SR"
             )
-        audio_norm = audio
+        audio_norm = audio[: MAX_FRAMES * self.hop_length]
         audio_norm = audio_norm.unsqueeze(0)
         spec = spectrogram_torch(
             audio_norm,
